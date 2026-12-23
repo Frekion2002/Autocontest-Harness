@@ -39,8 +39,8 @@ class Response:
     def __init__(self, body, content_type):
         self.body, self.headers = body, {'Content-Type': content_type}
 
-    def read(self):
-        return self.body
+    def read(self, size=-1):
+        return self.body if size < 0 else self.body[:size]
 
     def __enter__(self):
         return self
@@ -264,6 +264,15 @@ class HttpTest(unittest.TestCase):
         client.get('https://b.example/x')
         client.get('https://a.example/x')
         self.assertEqual(slept, [1.0], 'only the second request to the same host waits')
+
+    def test_oversized_answer_is_an_error(self):
+        client = http(Opener({'a.example/x': ('x' * 11, 'text/plain')}))
+        with mock.patch.object(common, 'MAX_BYTES', 10):
+            with self.assertRaises(common.FetchError) as caught:
+                client.get('https://a.example/x')
+            self.assertEqual(caught.exception.code, 'too_large')
+        with mock.patch.object(common, 'MAX_BYTES', 11):
+            self.assertEqual(client.get('https://a.example/x')[1], b'x' * 11)
 
     def test_retry_then_success_and_no_retry_on_404(self):
         attempts = []

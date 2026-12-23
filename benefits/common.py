@@ -19,6 +19,7 @@ from controllers.common import (Ach, AchError, DaemonLock, LockHeld, atomic_writ
 KST = timezone(timedelta(hours=9))
 UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) contest-harness'
 KEY_NAMES = ('data_go_kr', 'bizinfo', 'youthcenter')
+MAX_BYTES = 20 * 1024 * 1024  # a larger answer is not a list page or an API page
 # Query parameters that carry an API key. Their values never reach logs, errors or files.
 KEY_PARAMS = ('serviceKey', 'crtfcKey', 'apiKeyNm')
 KEY_QUERY = re.compile(r'(\b(?:%s)=)[^&#\s"\'<>]*' % '|'.join(KEY_PARAMS), re.IGNORECASE)
@@ -124,7 +125,10 @@ class Http:
             status, retry = None, True
             try:
                 with self.opener(request, timeout=self.timeout) as response:
-                    return response.headers.get('Content-Type', ''), response.read()
+                    body = response.read(MAX_BYTES + 1)
+                    if len(body) > MAX_BYTES:
+                        raise FetchError('too_large', where)
+                    return response.headers.get('Content-Type', ''), body
             except urllib.error.HTTPError as error:
                 status = error.code
                 retry = status == 429 or status >= 500
