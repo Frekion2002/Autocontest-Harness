@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from benefits import common, model  # noqa: E402
+from benefits import common, match, model  # noqa: E402
 from benefits.sources import (bizinfo_api, bizinfo_list, collect, gov24, kstartup_api,  # noqa: E402
                               kstartup_rss, youthcenter)
 
@@ -170,6 +170,16 @@ class ParserTest(unittest.TestCase):
         model.merge(store, services + found, 'gov24', 'now')
         self.assertEqual(store['gov24-000000465790']['conditions']['age_max'], 34)
         self.assertEqual(store['gov24-000000465790']['title'], '청년 월세 한시 특별지원')
+
+    def test_gov24_age_sentinels_are_unknown(self):
+        rows = [{'서비스ID': '1', 'JA0110': 0, 'JA0111': 0}, {'서비스ID': '2', 'JA0110': '0', 'JA0111': 120},
+                {'서비스ID': '3', 'JA0110': 19, 'JA0111': 99}]
+        found = gov24.parse_conditions(rows, 'now', set())
+        self.assertEqual([(row['conditions']['age_min'], row['conditions']['age_max']) for row in found],
+                         [(None, None), (None, None), (19, 99)], '0 and 100+ mean no age stated')
+        found[0].update(title='나이 칸이 0인 서비스', conditions=dict(found[0]['conditions'], regions=['전국']))
+        result = match.evaluate(found[0], {'birth_year': 2000}, NOW.date())
+        self.assertNotEqual(result['verdict'], match.NO)
 
 
 class PeriodTest(unittest.TestCase):

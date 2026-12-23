@@ -56,10 +56,12 @@ def flag(value, unknown):
 
 
 def age(value):
+    """An age bound, or None. 0 and 100 or more are placeholders for "no bound", not ages."""
     try:
-        return int(str(value).strip())
+        number = int(str(value).strip())
     except (TypeError, ValueError):
         return None
+    return number if 0 < number < 100 else None
 
 
 def page_of(payload):
