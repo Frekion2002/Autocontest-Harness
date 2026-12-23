@@ -10,7 +10,7 @@
 1. `ach tick --json`으로 새 공고를 모으고 보드를 갱신한다. 이어서 `ach reconcile --json`(읽기 전용, `--apply` 없이)으로 기록된 세션을 관측한다. 런타임이 `missing`·`unknown`·`ambiguous`인 공모전과 `blocked_reasons`는 마지막 답변에 코드로만 적고, 이 실행은 세션을 띄우거나 닫지 않는다.
 2. `ach list --state discovered --json`에서 1차 거름을 한다. 판정은 게이트의 일이니 애매하면 남긴다. 사유는 항목마다 `write`로 `<work>/<id>.txt`에 쓴다.
    - 공모전이 아닌 글(서포터즈·기자단·교육생·강좌·체험단·채용 모집, 행사 참가 안내, 댓글 이벤트): `<work>/<id>.txt`에 `공모전 아님: <이유>`를 쓰고 `ach transition <id> skipped --note-file <work>/<id>.txt`.
-   - 제목·note만으로 자격이 분명히 안 되는 글(초·중·고생 전용, 특정 지역 거주자·재직자·소속 전용, 오프라인 현장 참석·촬영 필수, 참가비 필수, 해외 대회인데 한국 참가 제외): `<work>/<id>.txt`에 `1차 거름: <이유>`를 쓰고 `ach transition <id> skipped --note-file <work>/<id>.txt`.
+   - 제목·note만으로 자격이 분명히 안 되는 글(초·중·고생 전용, 참가자가 해당하지 않는 지역 거주자·재직자·소속 전용, 해외 대회인데 한국 참가 제외, 오프라인 현장 참석·촬영이나 참가비나 팀 구성이 필수인데 `ach profile eligibility --json`의 `피하는 조건`에 그 항목이 있음 — `가능하면`이 붙은 항목은 거르지 않는다): `<work>/<id>.txt`에 `1차 거름: <이유>`를 쓰고 `ach transition <id> skipped --note-file <work>/<id>.txt`.
    - 마감이 지난 글: `ach transition <id> skipped --note "마감 경과"`.
 3. 이번 회차 게이트 수를 정한다. `ach capacity --json`의 `providers`에서 `limits.basis` 공급자의 `mode`가 `maxing`이면 `data/config.json`의 `gate_batch`개, `steady`면 그 절반, `conserve`면 4개, `throttle`이면 0개(게이트를 건너뛴다). 남은 `discovered`를 마감이 가까운 순으로 그만큼 골라 항목 하나에 `ContestGate` 하나씩 서브에이전트(러너의 task·agent 도구)로 병렬 실행한다(agent: ContestGate, 과제에는 레지스트리 id만 준다). 서브에이전트 기능이 없는 러너면 이 저장소의 `agents/ContestGate.md` 지시문을 읽고 같은 세션에서 차례로 수행한다.
 4. 1단계 `ach tick --json` 출력의 `scout`가 `true`일 때만 `ContestScout`를 한 번 실행한다. 이 값은 지금 현지 시각이 `data/config.json`의 `schedule.scout_hours` 안인지를 뜻한다. `false`면 웹 검색을 하지 않는다.
