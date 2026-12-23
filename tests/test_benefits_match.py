@@ -106,12 +106,21 @@ class RuleTest(unittest.TestCase):
         person = profile(birth_year=2000, sido='경기', city='고양시')
         self.assertEqual(verdict(entry(age_max=39, regions=['부산']), person)['verdict'], NO)
         self.assertEqual(verdict(entry(age_max=39, regions=['경기 군포시']), person)['verdict'], NO)
-        self.assertEqual(verdict(entry(age_max=39, regions=['경기 군포시', '경기']), person)['verdict'], NO,
-                         'a named city narrows its province')
+        self.assertEqual(verdict(entry(age_max=39, regions=['경기 군포시', '경기']), person)['verdict'], CHECK,
+                         'a city and its province together: city-only or province-wide is not known')
         self.assertEqual(verdict(entry(age_max=39, regions=['경기 고양시']), person)['verdict'], CAN)
         self.assertEqual(verdict(entry(age_max=39, regions=['경기']), person)['verdict'], CAN)
         self.assertEqual(verdict(entry(age_max=39, regions=['전국']), person)['verdict'], CAN)
         self.assertIn('지역 불일치(부산)', verdict(entry(regions=['부산']), person)['fails'])
+
+    def test_city_with_its_province_needs_checking(self):
+        person = profile(birth_year=2000, sido='경기', city='이천시')
+        mixed = verdict(entry(age_max=39, regions=['경기', '경기 성남시']), person)
+        self.assertEqual((mixed['verdict'], mixed['checks']), (CHECK, ['시·군 조건(성남시 한정인지 도 전체인지)']))
+        self.assertEqual(verdict(entry(age_max=39, regions=['경기 성남시', '경기 고양시']), person)['verdict'], NO,
+                         'every entry names a city and none is home')
+        self.assertEqual(verdict(entry(age_max=39, regions=['경기 성남시']), profile(birth_year=2000, sido='경기'))['verdict'],
+                         CHECK, 'no city in the profile')
 
     def test_missing_values_need_checking_never_fail(self):
         self.assertEqual(verdict(entry(age_min=19, age_max=34, regions=['전국']), profile())['verdict'], CHECK)

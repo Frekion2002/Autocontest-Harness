@@ -212,10 +212,12 @@ def evaluate(record, profile, today):
         cities = [region.split()[1] for region in mine if ' ' in region]
         if not mine:
             fails.append(f'지역 불일치({", ".join(regions)})')
-        elif not cities or profile.get('city') in cities:  # a named city narrows its province
+        elif not cities or profile.get('city') in cities:
             matched.append(f'지역 조건 충족({", ".join(mine)})')
         elif not profile.get('city'):
             checks.append(f'시·군 조건({", ".join(cities)}, 프로필에 시·군 없음)')
+        elif len(cities) < len(mine):  # the province alone too: city-only or province-wide is not known
+            checks.append(f'시·군 조건({", ".join(cities)} 한정인지 도 전체인지)')
         else:
             fails.append(f'시·군 불일치({", ".join(cities)})')
 
