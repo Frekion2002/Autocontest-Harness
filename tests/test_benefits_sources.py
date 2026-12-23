@@ -145,7 +145,6 @@ class ParserTest(unittest.TestCase):
         self.assertTrue(model.is_rolling(gunpo['deadline_text']))
         self.assertEqual(gunpo['updated_at'], '2026-12-23')
         self.assertEqual((voucher['opens_at'], voucher['deadline']), ('2027-01-02', '2027-01-31'))
-        self.assertEqual(voucher['conditions']['regions'], ['전국'])
         self.assertEqual(voucher['apply_url'], 'https://example.org/voucher')
         self.assertEqual(legacy['id'], 'bizinfo-PBLN_000000000130002')
         self.assertEqual(legacy['conditions']['regions'], ['부산'])
@@ -170,6 +169,21 @@ class ParserTest(unittest.TestCase):
         model.merge(store, services + found, 'gov24', 'now')
         self.assertEqual(store['gov24-000000465790']['conditions']['age_max'], 34)
         self.assertEqual(store['gov24-000000465790']['title'], '청년 월세 한시 특별지원')
+
+    def test_free_text_regions_are_only_hints(self):
+        rows = [{'서비스ID': '1', '서비스명': '협력사 상생 지원', '소관기관명': '산업통상자원부',
+                 '지원대상': '서울 소재 기업 지원, 부산광역시 소재 협력사 포함'},
+                {'서비스ID': '2', '서비스명': '청년 교통비 지원', '소관기관명': '경기도 성남시',
+                 '지원대상': '전국 만 19~34세 청년'}]
+        partner, nationwide = gov24.parse_services(rows, 'now')
+        self.assertEqual((partner['conditions']['regions'], partner['conditions']['region_hints']), ([], ['부산']))
+        self.assertEqual((nationwide['conditions']['regions'], nationwide['conditions']['region_hints']), (['전국'], []))
+        voucher = bizinfo_api.parse(json.loads(fixture('benefits_bizinfo_api.json', 'r')), 'now')[1]
+        self.assertEqual((voucher['conditions']['regions'], voucher['conditions']['region_hints']), ([], ['전국']),
+                         'a hashtag is a hint')
+        result = match.evaluate(partner, {'sido': '경기', 'birth_year': 2000}, NOW.date())
+        self.assertNotEqual(result['verdict'], match.NO)
+        self.assertIn('지원 지역(공고 본문에 부산 언급)', result['checks'])
 
     def test_gov24_age_sentinels_are_unknown(self):
         rows = [{'서비스ID': '1', 'JA0110': 0, 'JA0111': 0}, {'서비스ID': '2', 'JA0110': '0', 'JA0111': 120},

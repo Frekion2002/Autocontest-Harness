@@ -82,6 +82,11 @@ def parse_services(rows, fetched_at):
         deadline_text = clean(text_of(row, '신청기한'))
         opens_at, deadline = parse_period(deadline_text)
         target, criteria = clean(text_of(row, '지원대상')), clean(text_of(row, '선정기준'))
+        if '전국' in title or '전국' in target:
+            regions, hints = ['전국'], []
+        else:
+            regions = unique(regions_in(title) + regions_in(text_of(row, '소관기관명')))
+            hints = [region for region in regions_in(target) if region not in regions]
         eligibility = '\n'.join(part for part in (f'지원대상: {target}' if target else '',
                                                   f'선정기준: {criteria}' if criteria else '') if part)
         out.append(item(
@@ -91,8 +96,7 @@ def parse_services(rows, fetched_at):
             url=text_of(row, '상세조회URL') or None, opens_at=opens_at, deadline=deadline,
             deadline_text=deadline_text or None, raw_eligibility=eligibility or None,
             updated_at=iso_day(text_of(row, '수정일시', '등록일시')),
-            conditions={'regions': unique(regions_in(title) + regions_in(target)
-                                          + regions_in(text_of(row, '소관기관명')))}))
+            conditions={'regions': regions, 'region_hints': hints}))
     return out
 
 

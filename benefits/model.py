@@ -17,8 +17,10 @@ EXTRA = ('listed_by', 'seen_at', 'closed_at', 'condition_codes')
 
 
 def conditions(**known):
-    base = {'age_min': None, 'age_max': None, 'regions': [], 'student': None, 'jobseeker': None,
-            'income_bands': [], 'startup_stage': []}
+    """`regions` decide; `region_hints` are regions named only in free text (지원대상, hashtags) and
+    never decide on their own."""
+    base = {'age_min': None, 'age_max': None, 'regions': [], 'region_hints': [], 'student': None,
+            'jobseeker': None, 'income_bands': [], 'startup_stage': []}
     for name, value in known.items():
         if name not in base:
             raise KeyError(name)

@@ -200,9 +200,9 @@ def evaluate(record, profile, today):
         else:
             checks.append(missing)
 
-    regions = cond.get('regions') or []
+    regions, hints = cond.get('regions') or [], cond.get('region_hints') or []
     if not regions:
-        checks.append('지원 지역')
+        checks.append(f'지원 지역(공고 본문에 {", ".join(hints)} 언급)' if hints else '지원 지역')
     elif '전국' in regions:
         matched.append('전국 대상')
     elif not profile.get('sido'):

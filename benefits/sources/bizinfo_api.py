@@ -33,6 +33,11 @@ def parse(payload, fetched_at):
         opens_at, deadline = parse_period(period)
         owner = clean(text_of(row, 'jrsdInsttNm', 'author'))
         target = clean(text_of(row, 'trgetNm'))
+        if '전국' in title or '전국' in target:
+            regions, hints = ['전국'], []
+        else:
+            regions = unique(regions_in(title) + regions_from_org(owner))
+            hints = [region for region in regions_from_tokens(text_of(row, 'hashTags')) if region not in regions]
         out.append(item(
             SITE, native, fetched_at, title=title,
             org=joined(owner, clean(text_of(row, 'excInsttNm'))),
@@ -42,8 +47,7 @@ def parse(payload, fetched_at):
             opens_at=opens_at, deadline=deadline, deadline_text=period or None,
             raw_eligibility=f'지원 대상: {target}' if target else None,
             updated_at=iso_day(text_of(row, 'creatPnttm', 'pubDate')),
-            conditions={'regions': unique(regions_in(title) + regions_from_org(owner)
-                                          + regions_from_tokens(text_of(row, 'hashTags')))}))
+            conditions={'regions': regions, 'region_hints': hints}))
     return out
 
 
