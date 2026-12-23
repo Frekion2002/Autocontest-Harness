@@ -67,8 +67,8 @@ def item_hash(record):
 DATE = re.compile(r'(?<!\d)(20\d{2})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})(?!\d)'
                   r'|(?<!\d)(20\d{2})(\d{2})(\d{2})(?:\d{4}|\d{6})?(?!\d)')  # 20261231, 20261231093000
 ROLLING = re.compile(r'(?<![가-힣])(?:상시|수시)|연중|예산\s*소진|소진\s*(?:시|될)')
-# What may follow a date before a range mark: `.(월)`, a time.
-DATE_TAIL = re.compile(r'^[.\s]*(?:\([월화수목금토일]\))?[.\s]*(?:\d{1,2}:\d{2})?\s*')
+# What may follow a date before a range mark: `일`, `.(월)`, a time.
+DATE_TAIL = re.compile(r'^[.\s]*일?[.\s]*(?:\([월화수목금토일]\))?[.\s]*(?:\d{1,2}:\d{2})?\s*')
 
 
 def dates_in(text):
@@ -85,12 +85,15 @@ def dates_in(text):
 
 def parse_period(text):
     """`(opens_at, deadline)` as ISO dates, each `None` unless the text makes it unambiguous.
-    `A ~ B` gives both. A lone date followed by `~` is only the start; a lone date after `~`, before
-    `까지`/`마감`, or with nothing in front of it is the deadline; anything else is unknown."""
+    `A ~ B` with nothing else between gives both; two dates that are not one range (two rounds whose
+    ends have no year) give nothing. A lone date followed by `~` is only the start; a lone date after
+    `~`, before `까지`/`마감`, or with nothing in front of it is the deadline; anything else is unknown."""
     text = clean(text)
     found = dates_in(text)
     if len(found) == 2 and found[0][0] <= found[1][0]:
-        return found[0][0].isoformat(), found[1][0].isoformat()
+        if DATE_TAIL.sub('', text[found[0][2]:found[1][1]]).strip() in ('~', '∼'):
+            return found[0][0].isoformat(), found[1][0].isoformat()
+        return None, None
     if len(found) == 1:
         day, start, end = found[0]
         before, after = text[:start].strip(), DATE_TAIL.sub('', text[end:]).strip()
