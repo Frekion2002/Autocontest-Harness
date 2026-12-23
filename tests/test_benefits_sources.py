@@ -1,0 +1,383 @@
+"""Benefits collector sources (`python3 -B -m benefits collect`): parsers, polite HTTP, key
+redaction, the idempotent merge and per-source failure handling.
+
+Parsers read saved responses under tests/fixtures/benefits_*; the K-Startup feed and the 기업마당
+list are cut down from real pages, the API responses are synthetic and shaped per the published
+specs. Requests go to a scripted opener: nothing touches the network.
+"""
+import json
+import os
+import stat
+import sys
+import tempfile
+import unittest
+import urllib.error
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+from urllib.parse import parse_qs, urlsplit
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from benefits import common, model  # noqa: E402
+from benefits.sources import (bizinfo_api, bizinfo_list, collect, gov24, kstartup_api,  # noqa: E402
+                              kstartup_rss, youthcenter)
+
+FIXTURES = ROOT / 'tests' / 'fixtures'
+KST = timezone(timedelta(hours=9))
+NOW = datetime(2026, 12, 23, 9, 0, tzinfo=KST)
+SECRET = 'SeCrEt/Key+1=='
+
+
+def fixture(name, mode='rb'):
+    return (FIXTURES / name).read_bytes() if mode == 'rb' else (FIXTURES / name).read_text(encoding='utf-8')
+
+
+class Response:
+    def __init__(self, body, content_type):
+        self.body, self.headers = body, {'Content-Type': content_type}
+
+    def read(self):
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+
+class Opener:
+    """Routes `host/path` to `(body, content type)`, an exception, or a callable(query) returning
+    one of those. Every requested URL is recorded."""
+
+    def __init__(self, routes):
+        self.routes, self.calls = dict(routes), []
+
+    def __call__(self, request, timeout):
+        url = request.full_url
+        self.calls.append(url)
+        parts = urlsplit(url)
+        route = self.routes.get(parts.netloc + parts.path)
+        if route is None:
+            raise urllib.error.URLError('no route')
+        result = route(parse_qs(parts.query)) if callable(route) else route
+        if isinstance(result, BaseException):
+            raise result
+        body, content_type = result
+        return Response(body if isinstance(body, bytes) else body.encode('utf-8'), content_type)
+
+
+def http(opener):
+    return common.Http(min_interval=0, backoff=(0, 0), opener=opener, sleep=lambda _: None)
+
+
+RSS = 'www.k-startup.go.kr/web/contents/rss/bizpbanc-ongoing.do'
+LIST = 'www.bizinfo.go.kr/sii/siia/selectSIIA200View.do'
+KAPI = 'apis.data.go.kr/B552735/kisedKstartupService02/getAnnouncementInformation02'
+
+
+def keyless_routes(rss=None, listing=None):
+    return {RSS: rss or (fixture('benefits_kstartup.xml'), 'application/rss+xml;charset=UTF-8'),
+            LIST: listing or (lambda query: (fixture('benefits_bizinfo_list.html', 'r') if query['cpage'] == ['1']
+                                             else '<table><tbody></tbody></table>', 'text/html;charset=UTF-8'))}
+
+
+class ParserTest(unittest.TestCase):
+    def test_kstartup_rss(self):
+        items = kstartup_rss.parse(fixture('benefits_kstartup.xml'), 'now')
+        self.assertEqual(len(items), 5)
+        first = items[0]
+        self.assertEqual(first['id'], 'kstartup-173424')
+        self.assertIn('"BioLink Starup Hub"', first['title'])  # escaped twice in the feed
+        self.assertEqual(first['url'], 'https://www.k-startup.go.kr/web/contents/bizpbanc-ongoing.do?schM=view&id=173424')
+        self.assertEqual(first['updated_at'], '2025-05-23')  # 15:00 GMT is midnight in Korea
+        self.assertIsNone(first['deadline'])
+        self.assertEqual(items[2]['title'], 'SK하이닉스청년창업파크 입주기업 모집(상시모집)')
+        self.assertEqual(items[1]['conditions']['regions'], [], 'an association name is not a region')
+        self.assertEqual(items[3]['conditions']['regions'], ['경기'])
+        self.assertNotIn('담당자', json.dumps(items, ensure_ascii=False), 'author names are not kept')
+
+    def test_rss_rejects_a_dtd(self):
+        with self.assertRaises(ValueError):
+            kstartup_rss.parse(b'<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "b">]><rss/>', 'now')
+
+    def test_bizinfo_list(self):
+        items = bizinfo_list.parse(fixture('benefits_bizinfo_list.html', 'r'), 'now')
+        self.assertEqual([record['id'] for record in items], [
+            'bizinfo-PBLN_000000000128522', 'bizinfo-PBLN_000000000128521', 'bizinfo-PBLN_000000000128520',
+            'bizinfo-PBLN_000000000128519', 'bizinfo-PBLN_000000000128509'])
+        first, rolling, daegu, gunpo, merged = items
+        self.assertEqual((first['opens_at'], first['deadline']), ('2026-12-23', '2026-12-28'))
+        self.assertEqual(first['org'], '고용노동부 · 한국산업인력공단')
+        self.assertEqual(first['category'], '인력')
+        self.assertEqual(first['updated_at'], '2026-12-23')
+        self.assertEqual(first['url'], 'https://www.bizinfo.go.kr/sii/siia/selectSIIA200Detail.do?pblancId=PBLN_000000000128522')
+        self.assertEqual((rolling['deadline'], rolling['deadline_text']), (None, '예산 소진시까지'))
+        self.assertTrue(model.is_rolling(rolling['deadline_text']))
+        self.assertIn('대구 달성군', daegu['conditions']['regions'])
+        self.assertIn('경기 군포시', gunpo['conditions']['regions'])
+        self.assertEqual(merged['conditions']['regions'], ['전남', '광주'])
+
+    def test_kstartup_api(self):
+        items, total = kstartup_api.parse(json.loads(fixture('benefits_kstartup_api.json', 'r')), 'now')
+        self.assertEqual(total, 3)
+        hiring, pre, student = items
+        self.assertEqual(hiring['id'], 'kstartup-176224', 'the same id as the RSS item')
+        self.assertEqual((hiring['opens_at'], hiring['deadline']), ('2026-02-06', '2027-01-31'))
+        self.assertEqual(hiring['conditions']['regions'], ['경기'])
+        self.assertEqual(hiring['org'], '경기경영자총협회 · 고용노동부')
+        self.assertEqual((pre['conditions']['age_min'], pre['conditions']['age_max']), (None, None),
+                         'every age band listed means no stated age limit, which stays unknown')
+        self.assertEqual(pre['conditions']['startup_stage'], ['예비창업'])
+        self.assertIsNone(pre['conditions']['student'], '일반인 and 대학생 is not a student requirement')
+        self.assertEqual((student['conditions']['age_min'], student['conditions']['age_max']), (19, 34))
+        self.assertTrue(student['conditions']['student'])
+        self.assertEqual(student['deadline'], '2027-01-15')
+        self.assertIn('창업 기간: 1년미만,3년미만', student['raw_eligibility'])
+
+    def test_bizinfo_api(self):
+        items = bizinfo_api.parse(json.loads(fixture('benefits_bizinfo_api.json', 'r')), 'now')
+        gunpo, voucher, legacy = items
+        self.assertEqual(gunpo['summary'], '군포시 소재 중소기업에 육성자금을 융자 지원합니다.')
+        self.assertTrue(model.is_rolling(gunpo['deadline_text']))
+        self.assertEqual(gunpo['updated_at'], '2026-12-23')
+        self.assertEqual((voucher['opens_at'], voucher['deadline']), ('2027-01-02', '2027-01-31'))
+        self.assertEqual(voucher['conditions']['regions'], ['전국'])
+        self.assertEqual(voucher['apply_url'], 'https://example.org/voucher')
+        self.assertEqual(legacy['id'], 'bizinfo-PBLN_000000000130002')
+        self.assertEqual(legacy['conditions']['regions'], ['부산'])
+
+    def test_gov24(self):
+        services = gov24.parse_services(gov24.page_of(json.loads(fixture('benefits_gov24_list.json', 'r')))[0], 'now')
+        unknown = set()
+        found = gov24.parse_conditions(
+            gov24.page_of(json.loads(fixture('benefits_gov24_conditions.json', 'r')))[0], 'now', unknown)
+        rent, basic = services
+        self.assertEqual((rent['opens_at'], rent['deadline']), ('2026-03-02', '2027-02-26'))
+        self.assertEqual(rent['updated_at'], '2026-12-01')
+        self.assertEqual(basic['conditions']['regions'], ['경기'])
+        self.assertTrue(model.is_rolling(basic['deadline_text']))
+        rent_conditions, basic_conditions = found
+        self.assertEqual(rent_conditions['conditions']['income_bands'], ['0-50', '51-75'])
+        self.assertIsNone(rent_conditions['conditions']['student'], 'several occupation flags are alternatives')
+        self.assertIn('1인가구', rent_conditions['condition_codes'])
+        self.assertTrue(basic_conditions['conditions']['student'])
+        self.assertEqual(unknown, {'MAYBE'}, 'an unverified flag form is reported, not guessed')
+        store = {}
+        model.merge(store, services + found, 'gov24', 'now')
+        self.assertEqual(store['gov24-000000465790']['conditions']['age_max'], 34)
+        self.assertEqual(store['gov24-000000465790']['title'], '청년 월세 한시 특별지원')
+
+
+class PeriodTest(unittest.TestCase):
+    def test_periods(self):
+        cases = {
+            '2026-12-23 ~ 2026-12-28': ('2026-12-23', '2026-12-28'),
+            '20220727 ~ 20220930': ('2022-07-27', '2022-09-30'),
+            '2026.12.31.(수) 18:00까지': (None, '2026-12-31'),
+            '~ 20270130': (None, '2027-01-30'),
+            '2027. 1. 5.(월) ~ 1. 16.(금)': ('2027-01-05', None),
+            '접수 시작 2026-01-05': (None, None),
+            '2027-01-10 ~ 2026-12-01': (None, None),
+            '상시': (None, None),
+            '예산 소진시까지': (None, None),
+            '매년 3월': (None, None),
+        }
+        for text, expected in cases.items():
+            self.assertEqual(model.parse_period(text), expected, text)
+
+    def test_rolling(self):
+        for text in ('상시', '상시신청', '연중 수시 접수', '예산 소진시까지', '예산 소진 시까지'):
+            self.assertTrue(model.is_rolling(text), text)
+        for text in ('접수 시작 2026-01-05', '2026-12-31', '', None):
+            self.assertFalse(model.is_rolling(text), text)
+
+    def test_ages(self):
+        self.assertEqual(model.parse_ages('만 20세 이상 ~ 만 39세 이하'), (20, 39))
+        self.assertEqual(model.parse_ages('만 19~34세'), (19, 34))
+        self.assertEqual(model.parse_ages('18세 초과 35세 미만'), (19, 34))
+        self.assertEqual(model.parse_ages('만 20세 이상 ~ 만 39세 이하,만 40세 이상'), (20, None))
+        self.assertEqual(model.parse_ages('전체'), (None, None))
+
+    def test_regions(self):
+        self.assertEqual(model.regions_in('[대구] 달성군 2027년 경영안정자금'), ['대구 달성군'])
+        self.assertEqual(model.regions_in('2026년 충청남도 로컬 창업 교육'), ['충남'])
+        self.assertEqual(model.regions_in('동국대학교 창업보육센터(서울) 입주기업 모집'), [], 'a campus, not a condition')
+        self.assertEqual(model.regions_in('경기 침체 극복 지원'), [])
+        self.assertEqual(model.regions_from_org('경기도 고양시'), ['경기 고양시'])
+        self.assertEqual(model.regions_from_org('한국산업인력공단'), [])
+        self.assertEqual(model.regions_from_tokens('서울, 경기'), ['서울', '경기'])
+
+
+class HttpTest(unittest.TestCase):
+    def test_spacing_per_host(self):
+        clock, slept = {'t': 0.0}, []
+
+        def sleep(seconds):
+            slept.append(seconds)
+            clock['t'] += seconds
+
+        opener = Opener({'a.example/x': ('ok', 'text/plain'), 'b.example/x': ('ok', 'text/plain')})
+        client = common.Http(min_interval=1.0, opener=opener, sleep=sleep, clock=lambda: clock['t'])
+        client.get('https://a.example/x')
+        client.get('https://b.example/x')
+        client.get('https://a.example/x')
+        self.assertEqual(slept, [1.0], 'only the second request to the same host waits')
+
+    def test_retry_then_success_and_no_retry_on_404(self):
+        attempts = []
+
+        def flaky(_):
+            attempts.append(1)
+            if len(attempts) < 3:
+                return urllib.error.HTTPError('https://a.example/x', 503, 'busy', {}, None)
+            return 'ok', 'text/plain'
+
+        slept = []
+        client = common.Http(min_interval=0, backoff=(2, 6), opener=Opener({'a.example/x': flaky}), sleep=slept.append)
+        self.assertEqual(client.get_text('https://a.example/x'), 'ok')
+        self.assertEqual(slept, [2, 6])
+        missing = Opener({'a.example/x': urllib.error.HTTPError('https://a.example/x', 404, 'no', {}, None)})
+        with self.assertRaises(common.FetchError) as caught:
+            http(missing).get('https://a.example/x')
+        self.assertEqual((caught.exception.code, len(missing.calls)), ('http_404', 1))
+
+    def test_html_where_json_expected(self):
+        client = http(Opener({'a.example/api': ('<html><body>점검 중</body></html>', 'text/html')}))
+        with self.assertRaises(common.FetchError) as caught:
+            client.get_json('https://a.example/api')
+        self.assertEqual(caught.exception.code, 'html_instead_of_json')
+
+
+class RedactionTest(unittest.TestCase):
+    def test_redact(self):
+        text = f'https://x.example/y?serviceKey={SECRET}&page=1 crtfcKey=abc apiKeyNm=zz'
+        self.assertEqual(common.redact(text), 'https://x.example/y?serviceKey=***&page=1 crtfcKey=*** apiKeyNm=***')
+        encoded = 'SeCrEt%2FKey%2B1%3D%3D'
+        self.assertNotIn(SECRET, common.redact(f'near {SECRET} and {encoded}', (SECRET,)))
+        self.assertNotIn(encoded, common.redact(f'near {SECRET} and {encoded}', (SECRET,)))
+
+    def test_errors_never_carry_the_key(self):
+        def fail(_):
+            return urllib.error.HTTPError(f'https://{KAPI}?serviceKey={SECRET}', 500, f'bad key {SECRET}', {}, None)
+
+        client = http(Opener({KAPI: fail}))
+        with self.assertRaises(common.FetchError) as caught:
+            client.get_json(f'https://{KAPI}', {'serviceKey': SECRET}, secrets=(SECRET,))
+        error = caught.exception
+        self.assertNotIn(SECRET, str(error))
+        self.assertNotIn('Key', str(error))
+        self.assertIsNone(error.__cause__)
+        self.assertTrue(error.__suppress_context__, 'the original exception (full URL) is not shown')
+        with tempfile.TemporaryDirectory() as tmp:
+            collect(tmp, client, {'data_go_kr': SECRET}, NOW, adapters=(kstartup_api,))
+            written = ''.join(path.read_text(encoding='utf-8') for path in Path(tmp).iterdir() if path.is_file())
+            self.assertIn('http_500', written)
+            for form in (SECRET, 'SeCrEt%2FKey', 'SeCrEt'):
+                self.assertNotIn(form, written)
+
+
+class CollectTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name) / 'benefits'
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_collect(self, routes, adapters=(kstartup_rss, bizinfo_list), keys=None, now=NOW):
+        opener = Opener(routes)
+        summary = collect(self.base, http(opener), keys or {}, now, adapters=adapters)
+        return summary, opener
+
+    def items(self):
+        return common.load_items(self.base)
+
+    def test_collect_twice_adds_nothing(self):
+        first, _ = self.run_collect(keyless_routes())
+        self.assertEqual([entry['new'] for entry in first], [5, 5])
+        before = self.items()
+        second, opener = self.run_collect(keyless_routes(), now=NOW + timedelta(hours=1))
+        self.assertEqual([entry['new'] for entry in second], [0, 0])
+        after = self.items()
+        self.assertEqual(sorted(after), sorted(before))
+        strip = lambda store: {key: {k: v for k, v in value.items() if k not in ('fetched_at', 'seen_at')}  # noqa: E731
+                               for key, value in store.items()}
+        self.assertEqual(strip(after), strip(before))
+        self.assertEqual(sum(LIST in url for url in opener.calls), 1, 'a page with nothing new stops the list')
+
+    def test_files_are_private(self):
+        self.run_collect(keyless_routes())
+        self.assertEqual(stat.S_IMODE(os.stat(self.base).st_mode), 0o700)
+        for name in ('items.json', 'state.json'):
+            self.assertEqual(stat.S_IMODE(os.stat(self.base / name).st_mode), 0o600)
+
+    def test_list_stops_on_repeated_page_and_at_the_cap(self):
+        same = lambda query: (fixture('benefits_bizinfo_list.html', 'r'), 'text/html')  # noqa: E731
+        _, opener = self.run_collect({LIST: same}, adapters=(bizinfo_list,))
+        self.assertEqual(len(opener.calls), 2, 'a page that repeats the previous one is not new')
+
+        def distinct(query):
+            page = int(query['cpage'][0])
+            text = fixture('benefits_bizinfo_list.html', 'r')
+            return text.replace('PBLN_000000000128', f'PBLN_00000000{page:03d}'), 'text/html'
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(bizinfo_list, 'MAX_PAGES', 3):
+            opener = Opener({LIST: distinct})
+            collect(tmp, http(opener), {}, NOW, adapters=(bizinfo_list,))
+            self.assertEqual(len(opener.calls), 3)
+
+    def test_failing_source_keeps_its_items(self):
+        self.run_collect(keyless_routes())
+        broken = keyless_routes(rss=urllib.error.HTTPError('https://' + RSS, 503, 'down', {}, None))
+        summary, _ = self.run_collect(broken, now=NOW + timedelta(hours=1))
+        self.assertEqual(summary[0], {'source': 'kstartup_rss', 'status': 'error', 'code': 'http_503'})
+        self.assertEqual(len([key for key in self.items() if key.startswith('kstartup-')]), 5)
+        state = common.load_state(self.base)['sources']['kstartup_rss']
+        self.assertEqual(state['last_success'], common.stamp(NOW))
+        self.assertEqual(state['error']['code'], 'http_503')
+
+    def test_empty_and_html_results_are_errors(self):
+        empty = keyless_routes(rss=('<?xml version="1.0"?><rss><channel></channel></rss>', 'application/rss+xml'))
+        summary, _ = self.run_collect(empty, adapters=(kstartup_rss,))
+        self.assertEqual(summary[0]['status'], 'error')
+        login = {KAPI: ('<html><body>로그인</body></html>', 'text/html')}
+        summary, _ = self.run_collect(login, adapters=(kstartup_api,), keys={'data_go_kr': 'k'})
+        self.assertEqual(summary[0]['code'], 'html_instead_of_json')
+
+    def test_missing_key_is_skipped(self):
+        summary, opener = self.run_collect({}, adapters=(kstartup_api, bizinfo_api, gov24, youthcenter))
+        self.assertEqual([entry['status'] for entry in summary], ['no_key'] * 4)
+        self.assertEqual(opener.calls, [])
+
+    def test_api_merges_into_the_feed_item(self):
+        api = {KAPI: (fixture('benefits_kstartup_api.json'), 'application/json')}
+        self.run_collect(dict(keyless_routes(), **api), adapters=(kstartup_rss, kstartup_api), keys={'data_go_kr': 'k'})
+        merged = self.items()['kstartup-176224']
+        self.assertEqual(merged['deadline'], '2027-01-31')
+        self.assertEqual(merged['listed_by'], ['kstartup_api', 'kstartup_rss'])
+
+    def test_feed_absence_closes_an_item(self):
+        self.run_collect(keyless_routes(), adapters=(kstartup_rss,))
+        shorter = fixture('benefits_kstartup.xml', 'r')
+        cut = shorter.index('<item>', shorter.index('id=179853') - 200)
+        shorter = shorter[:cut] + '</channel></rss>'
+        self.run_collect(keyless_routes(rss=(shorter, 'application/rss+xml')), adapters=(kstartup_rss,))
+        self.assertTrue(self.items()['kstartup-179853'].get('closed_at'))
+        self.assertFalse(self.items()['kstartup-173424'].get('closed_at'))
+
+    def test_youthcenter_stub_saves_the_first_page(self):
+        body = json.dumps({'echo': f'apiKeyNm={SECRET}', 'result': []})
+        route = {'www.youthcenter.go.kr/go/ythip/getPlcy': (body, 'application/json')}
+        summary, _ = self.run_collect(route, adapters=(youthcenter,), keys={'youthcenter': SECRET})
+        self.assertEqual(summary[0]['status'], 'needs_check')
+        saved = (self.base / 'raw' / 'youthcenter-page1.json').read_text(encoding='utf-8')
+        self.assertNotIn(SECRET, saved)
+        self.assertEqual(common.load_state(self.base)['sources']['youthcenter']['status'], 'needs_check')
+
+
+if __name__ == '__main__':
+    unittest.main()

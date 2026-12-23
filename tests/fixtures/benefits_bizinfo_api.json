@@ -1,0 +1,45 @@
+{
+  "jsonArray": {
+    "title": "기업마당 지원사업정보",
+    "item": [
+      {
+        "pblancId": "PBLN_000000000128519",
+        "pblancNm": "[경기] 군포시 2027년 중소기업 육성자금 지원계획 공고",
+        "pblancUrl": "https://www.bizinfo.go.kr/web/lay1/bbs/S1T122C128/AS/74/view.do?pblancId=PBLN_000000000128519",
+        "jrsdInsttNm": "경기도",
+        "excInsttNm": "기초자치단체",
+        "bsnsSumryCn": "<p>군포시 소재 중소기업에 <b>육성자금</b>을 융자 지원합니다.</p>",
+        "pldirSportRealmLclasCodeNm": "금융",
+        "creatPnttm": "2026-12-23 10:15:00",
+        "reqstBeginEndDe": "연중 수시 접수",
+        "trgetNm": "중소기업",
+        "hashTags": "2027,금융,경기,군포시",
+        "rceptEngnHmpgUrl": ""
+      },
+      {
+        "pblancId": "PBLN_000000000130001",
+        "pblancNm": "2027년 청년 창업기업 성장 바우처",
+        "pblancUrl": "https://www.bizinfo.go.kr/web/lay1/bbs/S1T122C128/AS/74/view.do?pblancId=PBLN_000000000130001",
+        "jrsdInsttNm": "중소벤처기업부",
+        "excInsttNm": "창업진흥원",
+        "bsnsSumryCn": "창업 3년 이내 청년 창업기업에 성장 바우처를 지원합니다.",
+        "pldirSportRealmLclasCodeNm": "창업",
+        "creatPnttm": "2026-12-20 09:00:00",
+        "reqstBeginEndDe": "20270102 ~ 20270131",
+        "trgetNm": "중소기업,창업벤처",
+        "hashTags": "2027,창업,전국",
+        "rceptEngnHmpgUrl": "https://example.org/voucher"
+      },
+      {
+        "seq": "PBLN_000000000130002",
+        "title": "옛 이름 칸만 있는 공고",
+        "author": "부산광역시",
+        "description": "RSS 형 이름으로 온 항목",
+        "lcategory": "경영",
+        "pubDate": "2026-12-19 08:00:00",
+        "reqstDt": "20261201 ~ 20261231",
+        "trgetNm": "소상공인"
+      }
+    ]
+  }
+}
