@@ -40,6 +40,7 @@ The harness automates these steps: collecting, deduplicating, gating, sizing, sc
 - Independent final assessment and outcomes. The final score a delegated approval relies on must match an independent assessment of a blinded packet (`ach evaluation prepare`) without earlier scores, history, or author identity. Official results are recorded with `ach evaluation outcome`; internal scores are compared with them alongside observed sample counts, and no win probability is produced.
 - Submission transactions: intent (`ach submission intent`), a start saved before any external action (`submission start`), the actual submission, then confirmation with receipt evidence (`ach submit --attempt`). An unknown outcome is not a failure and is never resubmitted automatically.
 - Managed controllers (`controllers/`, `ach controller approve|queue|briefs|preset`) with a contract-version check, a lifetime lock, the new-work freeze (`new_work_frozen`), and alerts that are not repeated across restarts.
+- A benefits collector (`python3 -B -m benefits run`) for Korean government benefit, youth policy and startup-support announcements, matched against the profile into `data/benefits/REPORT.md`. Setup and commands are in Korean: [docs/benefits_ko.md](docs/benefits_ko.md).
 
 ## How it works
 

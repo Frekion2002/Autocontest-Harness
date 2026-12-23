@@ -37,6 +37,7 @@ Autocontest-Harness는 접수 중인 공모전을 찾고 참가 자격을 확인
 - 독립 최종 평가와 결과 기록. 위임 승인에 쓰는 최종 점수는 이전 점수·이력·작성자 정보가 빠진 블라인드 패킷(`ach evaluation prepare`)을 본 독립 평가와 일치해야 한다. 공식 결과는 `ach evaluation outcome`으로 남기고, 내부 점수와 결과는 관측 표본 수와 함께 비교할 뿐 수상 확률을 만들지 않는다.
 - 제출 트랜잭션. 의도(`ach submission intent`) → 외부 행동 전에 저장하는 시작(`submission start`) → 실제 제출 → 접수 증빙 확인(`ach submit --attempt`). 결과를 모르는 제출은 실패가 아니며 자동으로 다시 내지 않는다.
 - 관리 컨트롤러(`controllers/`, `ach controller approve|queue|briefs|preset`). 계약 버전 확인, 수명 동안의 잠금, 새 작업 동결(`new_work_frozen`), 재시작 뒤에도 되풀이하지 않는 알림.
+- 지원금·혜택 수집기(`python3 -B -m benefits run`). K-Startup·기업마당·정부24·온통청년의 지원금, 청년정책, 창업 지원 공고를 모아 사용자 정보와 대조하고 `data/benefits/REPORT.md`에 쓴다. 설정과 명령은 [docs/benefits_ko.md](docs/benefits_ko.md)에 있다.
 
 ## 동작 방식
 
