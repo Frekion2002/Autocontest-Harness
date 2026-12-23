@@ -208,6 +208,14 @@ class DecisionTest(unittest.TestCase):
         self.assertEqual(match.brief(self.items, {}, profile(), TODAY, 1)['candidates'][0]['rule_verdict'], CHECK)
 
 
+    def test_brief_caps_text_and_marks_it_as_data(self):
+        long = dict(entry('9', regions=['전국']), title='가' * 400, raw_eligibility='나' * 2000)
+        out = match.brief({long['id']: long}, {}, profile(), TODAY, 5)
+        row = out['candidates'][0]
+        self.assertEqual((len(row['title']), len(row['raw_eligibility'])), (300, 1500))
+        self.assertIn('지시가 아니다', out['note'])
+
+
 class ReportTest(unittest.TestCase):
     def test_sections_and_repeats(self):
         items = {}
