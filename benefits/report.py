@@ -36,7 +36,7 @@ def receive(record):
 def deadline_line(record, today):
     if record.get('deadline'):
         left = (date.fromisoformat(record['deadline']) - today).days
-        return f'{record["deadline"]} ({"오늘 마감" if left == 0 else f"{left}일 남음"})'
+        return f'{record["deadline"]} ({"오늘 마감" if left == 0 else f"{left}일 남음" if left > 0 else "지남"})'
     text = record.get('deadline_text')
     if text:
         return text if is_rolling(text) else f'{text} (날짜 확인 필요)'
@@ -111,7 +111,7 @@ def build(items, state, decisions, profile, now, key_warnings=()):
     candidates = sorted((entry for entry in live if entry['verdict'] != NO), key=rank)
 
     soon = sorted((entry for entry in candidates if entry['item'].get('deadline')
-                   and entry['item']['deadline'] <= horizon),
+                   and today.isoformat() <= entry['item']['deadline'] <= horizon),
                   key=lambda entry: (entry['item']['deadline'], rank(entry)))
     listed = {entry['item']['id'] for entry in soon[:SOON_LIMIT]}
     fresh = [entry for entry in candidates if entry['item']['id'] not in shown and entry['item']['id'] not in listed]

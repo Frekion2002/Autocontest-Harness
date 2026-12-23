@@ -12,8 +12,9 @@ from datetime import date
 FIELDS = ('id', 'source', 'title', 'org', 'category', 'summary', 'url', 'apply_url', 'opens_at',
           'deadline', 'deadline_text', 'conditions', 'raw_eligibility', 'updated_at', 'fetched_at')
 # Bookkeeping kept next to the fields: which adapters list the item, when one last saw it, when a
-# full listing stopped showing it, and eligibility codes a source gives beyond `conditions`.
-EXTRA = ('listed_by', 'seen_at', 'closed_at', 'condition_codes')
+# full listing stopped showing it, eligibility codes a source gives beyond `conditions`, and whether
+# the latest successful fetch of an adapter that lists it still showed it.
+EXTRA = ('listed_by', 'seen_at', 'closed_at', 'condition_codes', 'on_list')
 
 
 def conditions(**known):
@@ -265,6 +266,13 @@ def merge(store, fresh, adapter, now):
         old['seen_at'] = now
         old.pop('closed_at', None)
     return new
+
+
+def on_list(record, sources):
+    """True when the latest successful fetch of an adapter that lists `record` showed it (`sources`
+    is `state['sources']`; `merge` stamps `seen_at` with the same time as `last_success`)."""
+    return bool(record.get('seen_at')) and any(
+        record['seen_at'] == (sources.get(name) or {}).get('last_success') for name in record.get('listed_by') or [])
 
 
 def close_missing(store, adapter, seen_ids, now):

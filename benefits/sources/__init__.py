@@ -18,12 +18,13 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from ..common import FetchError, load_items, load_state, redact, save_items, save_state, stamp
-from ..model import close_missing, merge
+from ..model import close_missing, merge, on_list
 from .base import NeedsCheck  # noqa: F401  (re-exported for callers)
 from . import bizinfo_api, bizinfo_list, gov24, kstartup_api, kstartup_rss, youthcenter
 
 ADAPTERS = (kstartup_rss, bizinfo_list, kstartup_api, bizinfo_api, gov24, youthcenter)
 KEEP_DAYS = 30  # closed or expired items are dropped from items.json after this many days
+PRUNED_IDS = 1000  # ids of dropped items kept in state.json, so a list showing them again does not count them new
 
 
 @dataclass
@@ -42,18 +43,22 @@ class Context:
 
 
 def prune(items, now):
+    """Drop items closed, or past their deadline and no longer on a list, more than `KEEP_DAYS` ago;
+    returns their ids."""
     cutoff = (now.date() - timedelta(days=KEEP_DAYS)).isoformat()
     dropped = [key for key, record in items.items()
-               if (record.get('deadline') or '9999') < cutoff or (record.get('closed_at') or '9999')[:10] < cutoff]
+               if ((record.get('deadline') or '9999') < cutoff and not record.get('on_list'))
+               or (record.get('closed_at') or '9999')[:10] < cutoff]
     for key in dropped:
         del items[key]
-    return len(dropped)
+    return dropped
 
 
 def collect(base, http, keys, now, adapters=ADAPTERS):
     """Run every adapter once, merge into `items.json` and record each outcome in `state.json`.
     Returns one summary dict per adapter (no URLs, no key values)."""
     items, state = load_items(base), load_state(base)
+    pruned = state.get('pruned') or []
     summary = []
     for adapter in adapters:
         entry = state['sources'].setdefault(adapter.NAME, {})
@@ -64,7 +69,8 @@ def collect(base, http, keys, now, adapters=ADAPTERS):
             continue
         entry['last_attempt'] = stamp(now)
         secrets = (key,) if key else ()
-        ctx = Context(http, key, frozenset(items), entry.setdefault('cursor', {}), now, Path(base), secrets)
+        ctx = Context(http, key, frozenset(items) | frozenset(pruned), entry.setdefault('cursor', {}), now, Path(base),
+                      secrets)
         try:
             fresh = adapter.fetch(ctx)
             if not fresh:
@@ -78,7 +84,7 @@ def collect(base, http, keys, now, adapters=ADAPTERS):
         except Exception as error:  # one broken adapter must not stop the others
             code, detail = type(error).__name__, redact(error, secrets)[:200]
         else:
-            new = merge(items, fresh, adapter.NAME, stamp(now))
+            new = [key for key in merge(items, fresh, adapter.NAME, stamp(now)) if key not in pruned]
             closed = close_missing(items, adapter.NAME, {record['id'] for record in fresh}, stamp(now)) \
                 if adapter.COMPLETE else 0
             entry.update(status='ok', last_success=stamp(now), count=len(fresh), new=len(new), closed=closed,
@@ -88,10 +94,13 @@ def collect(base, http, keys, now, adapters=ADAPTERS):
             continue
         entry.update(status='error', error={'at': stamp(now), 'code': code, 'detail': detail})
         summary.append({'source': adapter.NAME, 'status': 'error', 'code': code})
-    pruned = prune(items, now)
+    for record in items.values():
+        record['on_list'] = on_list(record, state['sources'])
+    dropped = prune(items, now)
+    state['pruned'] = (pruned + [key for key in dropped if key not in pruned])[-PRUNED_IDS:]
     save_items(base, items)
     save_state(base, state)
-    if pruned:
-        summary.append({'pruned': pruned})
+    if dropped:
+        summary.append({'pruned': len(dropped)})
     return summary
 

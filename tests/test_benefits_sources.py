@@ -85,6 +85,20 @@ def keyless_routes(rss=None, listing=None):
                                              else '<table><tbody></tbody></table>', 'text/html;charset=UTF-8'))}
 
 
+def listing(*rows):
+    """A 기업마당 list page with `(number, 신청기간)` rows."""
+    cells = ''.join(f'<tr><td>1</td><td>경영</td><td><a href="/sii/siia/selectSIIA200Detail.do?pblancId=PBLN_{number:015d}">'
+                    f'공고 {number}</a></td><td>{period}</td><td>중소벤처기업부</td><td>기관</td><td>2026-11-01</td>'
+                    f'<td>0</td></tr>' for number, period in rows)
+    return f'<table><tbody>{cells}</tbody></table>'
+
+
+def pages(*contents):
+    """A list route serving `contents` as pages 1, 2, ... and an empty page after them."""
+    return lambda query: (contents[int(query['cpage'][0]) - 1] if int(query['cpage'][0]) <= len(contents)
+                          else listing(), 'text/html;charset=UTF-8')
+
+
 class ParserTest(unittest.TestCase):
     def test_kstartup_rss(self):
         items = kstartup_rss.parse(fixture('benefits_kstartup.xml'), 'now')
@@ -392,6 +406,30 @@ class CollectTest(unittest.TestCase):
         self.run_collect(keyless_routes(rss=(shorter, 'application/rss+xml')), adapters=(kstartup_rss,))
         self.assertTrue(self.items()['kstartup-179853'].get('closed_at'))
         self.assertFalse(self.items()['kstartup-173424'].get('closed_at'))
+
+    def test_list_keeps_expired_items_it_still_shows(self):
+        old, late = 'bizinfo-PBLN_000000000000001', 'bizinfo-PBLN_000000000000002'
+        self.run_collect({LIST: pages(listing((1, '2026-11-01 ~ 2026-11-10'), (2, '2026-12-01 ~ 2026-12-20')))},
+                         adapters=(bizinfo_list,))
+        self.assertEqual(sorted(self.items()), [old, late], 'still on the list: not pruned')
+        result = match.evaluate(self.items()[late], {}, NOW.date())
+        self.assertEqual(result['verdict'], match.CHECK)
+        self.assertIn('목록에 아직 있음, 마감 연장 확인', result['checks'])
+        self.run_collect({LIST: pages(listing((3, '2026-12-20 ~ 2027-01-20')))}, adapters=(bizinfo_list,),
+                         now=NOW + timedelta(hours=1))
+        self.assertNotIn(old, self.items(), 'off the list and past the keep window')
+        self.assertEqual(match.evaluate(self.items()[late], {}, NOW.date()), {'dropped': 'expired'})
+
+    def test_pruned_rows_are_not_new_again(self):
+        self.run_collect({LIST: pages(listing((1, '2026-11-01 ~ 2026-11-10')))}, adapters=(bizinfo_list,))
+        self.run_collect({LIST: pages(listing((3, '2026-12-20 ~ 2027-01-20')))}, adapters=(bizinfo_list,),
+                         now=NOW + timedelta(hours=1))
+        self.assertNotIn('bizinfo-PBLN_000000000000001', self.items())
+        later = pages(listing((4, '2026-12-22 ~ 2027-01-22'), (3, '2026-12-20 ~ 2027-01-20')),
+                      listing((1, '2026-11-01 ~ 2026-11-10')), listing((5, '2026-11-01 ~ 2027-01-05')))
+        summary, opener = self.run_collect({LIST: later}, adapters=(bizinfo_list,), now=NOW + timedelta(hours=2))
+        self.assertEqual(summary[0]['new'], 1)
+        self.assertEqual(len(opener.calls), 2, 'a page of known and pruned rows stops the list')
 
     def test_gov24_cursor_moves_only_when_both_lists_succeed(self):
         services = dict(json.loads(fixture('benefits_gov24_list.json', 'r')), matchCount=1000)

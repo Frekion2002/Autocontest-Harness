@@ -181,7 +181,8 @@ def evaluate(record, profile, today):
     """`{'dropped': reason}` or `{'verdict', 'matched', 'checks', 'fails'}` for one item."""
     if record.get('closed_at'):
         return {'dropped': 'closed'}
-    if record.get('deadline') and record['deadline'] < today.isoformat():
+    expired = bool(record.get('deadline')) and record['deadline'] < today.isoformat()
+    if expired and not record.get('on_list'):
         return {'dropped': 'expired'}
     if not record.get('title'):
         return {'dropped': 'incomplete'}
@@ -256,7 +257,9 @@ def evaluate(record, profile, today):
         hit = ('1인가구' in codes and profile.get('single')) or ('무주택세대' in codes and profile.get('homeless'))
         judge(True if hit else None, '가구 조건', f'대상 요건({", ".join(codes)})')
 
-    if not record.get('deadline') and not is_rolling(record.get('deadline_text')):
+    if expired:  # still on a list after its deadline: the period may have been extended
+        checks.append('목록에 아직 있음, 마감 연장 확인')
+    elif not record.get('deadline') and not is_rolling(record.get('deadline_text')):
         checks.append('마감일' + ('' if record.get('deadline_text') else '(목록에 없음)'))
     if not stated:
         checks.append('신청 자격(목록에 자격 조건 없음, 공고문 확인)')
