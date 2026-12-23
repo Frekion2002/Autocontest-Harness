@@ -47,7 +47,7 @@ def write_report(base, profile, now):
     items = load_items(base)
     state['shown'] = {key: value for key, value in state['shown'].items() if key in items}
     for key in ids:
-        state['shown'].setdefault(key, stamp(now))
+        state['shown'][key] = stamp(now)  # the latest showing, so a later 지원 가능 judgment counts as news
     save_state(base, state)
     return base / 'REPORT.md'
 

@@ -114,7 +114,13 @@ def build(items, state, decisions, profile, now, key_warnings=()):
                    and today.isoformat() <= entry['item']['deadline'] <= horizon),
                   key=lambda entry: (entry['item']['deadline'], rank(entry)))
     listed = {entry['item']['id'] for entry in soon[:SOON_LIMIT]}
-    fresh = [entry for entry in candidates if entry['item']['id'] not in shown and entry['item']['id'] not in listed]
+
+    def seen(entry):
+        """Shown before, unless the session judged it 지원 가능 after that (then it is news)."""
+        at, decision = shown.get(entry['item']['id']), entry['decision']
+        return bool(at) and not (decision and decision['verdict'] == CAN and (decision.get('decided_at') or '') > at)
+
+    fresh = [entry for entry in candidates if not seen(entry) and entry['item']['id'] not in listed]
     new_can = [entry for entry in fresh if entry['verdict'] == CAN][:NEW_LIMIT]
     to_check = [entry for entry in fresh if entry['verdict'] == CHECK]
 

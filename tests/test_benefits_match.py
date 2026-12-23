@@ -262,6 +262,20 @@ class ReportTest(unittest.TestCase):
         self.assertNotIn('시험 공고 can', again)
         self.assertNotIn('시험 공고 check', again)
 
+    def test_judged_can_after_shown_is_news(self):
+        record = entry('check', deadline='2027-02-10', regions=['전국'])
+        items, decisions = {record['id']: record}, {}
+        person = profile(birth_year=1999, sido='경기', city='고양시')
+        state = {'sources': {}, 'shown': {record['id']: '2026-12-23T08:00:00+09:00'}}
+        self.assertEqual(match.decide([{'id': record['id'], 'verdict': match.CAN, 'reason': '원문 확인',
+                                        'evidence_url': 'https://example.org/check'}],
+                                      items, decisions, person, '2026-12-23T09:00:00+09:00'), [])
+        text, _ = report.build(items, state, decisions, person, NOW)
+        self.assertIn('시험 공고 check', text.split('\n## ')[2], 'shown as 확인 필요, then judged 지원 가능')
+        state['shown'][record['id']] = '2026-12-23T10:00:00+09:00'
+        again, _ = report.build(items, state, decisions, person, NOW)
+        self.assertNotIn('시험 공고 check', again, 'shown again after the judgment: not news any more')
+
 
 class CliTest(unittest.TestCase):
     def test_run_brief_decide(self):
