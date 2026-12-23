@@ -119,6 +119,7 @@ def parse_conditions(rows, fetched_at, unknown):
 
 
 def _pages(ctx, endpoint, cursor_name, parse_rows):
+    """`(items, next page)`; the caller stores the page once every list of the run has been read."""
     key = service_key(ctx.key)
     page = int(ctx.cursor.get(cursor_name) or 1)
     out = []
@@ -131,14 +132,15 @@ def _pages(ctx, endpoint, cursor_name, parse_rows):
             page = 1
             break
         page += 1
-    ctx.cursor[cursor_name] = page
-    return out
+    return out, page
 
 
 def fetch(ctx):
     unknown = set()
-    services = _pages(ctx, 'serviceList', 'next_service_page', lambda rows: parse_services(rows, ctx.now_iso))
-    found = _pages(ctx, 'supportConditions', 'next_condition_page',
-                   lambda rows: parse_conditions(rows, ctx.now_iso, unknown))
-    ctx.cursor['unknown_flag_values'] = sorted(unknown)[:10]
+    services, service_page = _pages(ctx, 'serviceList', 'next_service_page',
+                                    lambda rows: parse_services(rows, ctx.now_iso))
+    found, condition_page = _pages(ctx, 'supportConditions', 'next_condition_page',
+                                   lambda rows: parse_conditions(rows, ctx.now_iso, unknown))
+    ctx.cursor.update(next_service_page=service_page, next_condition_page=condition_page,
+                      unknown_flag_values=sorted(unknown)[:10])
     return services + found

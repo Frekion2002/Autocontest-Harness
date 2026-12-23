@@ -393,6 +393,17 @@ class CollectTest(unittest.TestCase):
         self.assertTrue(self.items()['kstartup-179853'].get('closed_at'))
         self.assertFalse(self.items()['kstartup-173424'].get('closed_at'))
 
+    def test_gov24_cursor_moves_only_when_both_lists_succeed(self):
+        services = dict(json.loads(fixture('benefits_gov24_list.json', 'r')), matchCount=1000)
+        conditions = 'https://api.odcloud.kr/api/gov24/v3/supportConditions'
+        routes = {'api.odcloud.kr/api/gov24/v3/serviceList': (json.dumps(services), 'application/json'),
+                  'api.odcloud.kr/api/gov24/v3/supportConditions': urllib.error.HTTPError(conditions, 503, 'down', {}, None)}
+        with mock.patch.object(gov24, 'PAGES_PER_RUN', 1):
+            summary, _ = self.run_collect(routes, adapters=(gov24,), keys={'data_go_kr': 'k'})
+        self.assertEqual(summary[0]['status'], 'error')
+        cursor = common.load_state(self.base)['sources']['gov24']['cursor']
+        self.assertEqual(cursor.get('next_service_page', 1), 1, 'the services of a failed run are read again')
+
     def test_youthcenter_stub_saves_the_first_page(self):
         body = json.dumps({'echo': f'apiKeyNm={SECRET}', 'result': []})
         route = {'www.youthcenter.go.kr/go/ythip/getPlcy': (body, 'application/json')}
