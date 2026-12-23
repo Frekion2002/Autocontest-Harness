@@ -442,6 +442,15 @@ class CollectTest(unittest.TestCase):
         cursor = common.load_state(self.base)['sources']['gov24']['cursor']
         self.assertEqual(cursor.get('next_service_page', 1), 1, 'the services of a failed run are read again')
 
+    def test_a_much_shorter_feed_closes_nothing(self):
+        self.run_collect(keyless_routes(), adapters=(kstartup_rss,))
+        feed = fixture('benefits_kstartup.xml', 'r')
+        cut = feed.index('<item>', feed.index('<item>', feed.index('<item>') + 1) + 1)
+        summary, _ = self.run_collect(keyless_routes(rss=(feed[:cut] + '</channel></rss>', 'application/rss+xml')),
+                                      adapters=(kstartup_rss,), now=NOW + timedelta(hours=1))
+        self.assertEqual((summary[0]['count'], summary[0]['closed']), (2, 0), 'under half the last count: a partial feed')
+        self.assertFalse(any(record.get('closed_at') for record in self.items().values()))
+
     def test_youthcenter_stub_saves_the_first_page(self):
         body = json.dumps({'echo': f'apiKeyNm={SECRET}', 'result': []})
         route = {'www.youthcenter.go.kr/go/ythip/getPlcy': (body, 'application/json')}

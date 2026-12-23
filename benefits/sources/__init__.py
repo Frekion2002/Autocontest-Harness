@@ -7,7 +7,7 @@ An adapter is a module with:
   LABEL     Korean name for the report
   KEY       its name in `keys.json`, or None when no key is needed
   COMPLETE  True when one successful fetch lists every open item, so an item it no longer lists
-            is closed
+            is closed (not when the fetch has under half the previous count)
   fetch(ctx) -> list of items; raises FetchError or ValueError on failure, NeedsCheck when the
             response format is not verified yet
 
@@ -85,8 +85,9 @@ def collect(base, http, keys, now, adapters=ADAPTERS):
             code, detail = type(error).__name__, redact(error, secrets)[:200]
         else:
             new = [key for key in merge(items, fresh, adapter.NAME, stamp(now)) if key not in pruned]
+            # A complete listing under half its last size is more likely cut short than mass closing.
             closed = close_missing(items, adapter.NAME, {record['id'] for record in fresh}, stamp(now)) \
-                if adapter.COMPLETE else 0
+                if adapter.COMPLETE and len(fresh) * 2 >= (entry.get('count') or 0) else 0
             entry.update(status='ok', last_success=stamp(now), count=len(fresh), new=len(new), closed=closed,
                          error=None)
             summary.append({'source': adapter.NAME, 'status': 'ok', 'count': len(fresh), 'new': len(new),
