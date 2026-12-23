@@ -218,6 +218,16 @@ def regions_from_org(org):
     return []
 
 
+def listing_regions(title, owner):
+    """Regions of a board listing: the title's, plus the owner organization's unless the owner
+    only adds the bare province of a city the title already names (`[경기] 광명시 …` owned by
+    `경기도 · 기초자치단체` is a 광명시 program, not a province-wide one)."""
+    from_title = regions_in(title)
+    extra = [region for region in regions_from_org(owner)
+             if ' ' in region or not any(t.startswith(region + ' ') for t in from_title)]
+    return unique(from_title + extra)
+
+
 def regions_from_tokens(text):
     """Regions from a list field such as `전국` or `서울, 경기` (short or full names)."""
     found = []

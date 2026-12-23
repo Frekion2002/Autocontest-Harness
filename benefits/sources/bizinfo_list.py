@@ -7,7 +7,7 @@ Each run reads from the newest page and stops after a page with nothing new or a
 import re
 from html.parser import HTMLParser
 
-from ..model import clean, iso_day, item, parse_period, regions_from_org, regions_in, unique
+from ..model import clean, iso_day, item, listing_regions, parse_period
 from .base import joined
 
 NAME = 'bizinfo_list'
@@ -66,7 +66,7 @@ def parse(text, fetched_at):
         out.append(item(SITE, match.group(1), fetched_at, title=clean(title), org=joined(owner, runner),
                         category=category or None, url=DETAIL.format(match.group(1)), opens_at=opens_at,
                         deadline=deadline, deadline_text=period or None, updated_at=iso_day(registered),
-                        conditions={'regions': unique(regions_in(title) + regions_from_org(owner))}))
+                        conditions={'regions': listing_regions(title, owner)}))
     return out
 
 

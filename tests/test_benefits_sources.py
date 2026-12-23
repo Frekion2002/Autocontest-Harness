@@ -247,6 +247,13 @@ class PeriodTest(unittest.TestCase):
         self.assertEqual(model.regions_in('경기 침체 극복 지원'), [])
         self.assertEqual(model.regions_from_org('경기도 고양시'), ['경기 고양시'])
         self.assertEqual(model.regions_from_org('한국산업인력공단'), [])
+
+    def test_listing_regions_city_program_is_not_province_wide(self):
+        self.assertEqual(model.listing_regions('[경기] 광명시 상권 지원사업 공고', '경기도 · 기초자치단체'),
+                         ['경기 광명시'])
+        self.assertEqual(model.listing_regions('[경기] 수출 지원사업 공고', '경기도 · 경기도경제과학진흥원'),
+                         ['경기'])
+        self.assertEqual(model.listing_regions('수출 지원사업 공고', '경기도 고양시'), ['경기 고양시'])
         self.assertEqual(model.regions_from_tokens('서울, 경기'), ['서울', '경기'])
 
 

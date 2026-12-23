@@ -6,7 +6,7 @@ an error rather than repaired. Field names follow the API document, with the RSS
 """
 import re
 
-from ..model import clean, iso_day, item, parse_period, regions_from_org, regions_from_tokens, regions_in, unique
+from ..model import clean, iso_day, item, listing_regions, parse_period, regions_from_tokens
 from .base import joined, rows_of, text_of
 
 NAME = 'bizinfo_api'
@@ -36,7 +36,7 @@ def parse(payload, fetched_at):
         if '전국' in title or '전국' in target:
             regions, hints = ['전국'], []
         else:
-            regions = unique(regions_in(title) + regions_from_org(owner))
+            regions = listing_regions(title, owner)
             hints = [region for region in regions_from_tokens(text_of(row, 'hashTags')) if region not in regions]
         out.append(item(
             SITE, native, fetched_at, title=title,
