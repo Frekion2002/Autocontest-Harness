@@ -37,7 +37,7 @@ EOF
 chmod 600 data/benefits/keys.json
 ```
 
-**3. 사용자 정보.** 나이·거주 지역·학생 여부는 `ach profile eligibility`(`data/profile.md`의 `## 참가 자격`)에서 읽는다. 지원금에만 쓰는 값은 `data/profile.md`에 `## 지원금 조건` 절을 더해 적는다. 형식은 `data/profile.example.md` 끝에 있다. 이 수집기는 `data/profile.md`에서 이 두 절만 읽는다. 비운 칸이 걸린 조건은 「확인 필요」로 남는다.
+**3. 사용자 정보.** 나이·거주 지역·학생 여부는 `ach profile eligibility`(`data/profile.md`의 `## 참가 자격`)에서 읽는다. 지원금에만 쓰는 값은 `data/profile.md`에 `## 지원금 조건` 절을 더해 적는다. 형식은 `data/profile.example.md` 끝에 있다. 이 수집기는 `data/profile.md`에서 이 두 절만 읽는다. 비운 칸이 걸린 조건은 「확인 필요」로 남는다. 지역은 거주 지역과 `사업장 소재지` 가운데 하나만 맞아도 통과한다(사업자 대상 공고는 사업장 소재지로 지역을 본다).
 
 ```markdown
 ## 지원금 조건
@@ -46,6 +46,7 @@ chmod 600 data/benefits/keys.json
 - 구직 상태: 아니오
 - 창업 상태: 창업
 - 사업자등록 연월(YYYY-MM): 2025-06
+- 사업장 소재지: 경기도 성남시
 - 1인가구: 예
 - 무주택: 예
 - 이미 받는 지원:

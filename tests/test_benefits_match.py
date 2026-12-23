@@ -122,6 +122,17 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(verdict(entry(age_max=39, regions=['경기 성남시']), profile(birth_year=2000, sido='경기'))['verdict'],
                          CHECK, 'no city in the profile')
 
+    def test_business_location_also_counts(self):
+        owner = profile(birth_year=2000, sido='경기', city='이천시', biz_sido='서울', biz_city=None)
+        self.assertEqual(verdict(entry(age_max=39, regions=['서울']), owner)['verdict'], CAN, 'business is in 서울')
+        self.assertEqual(verdict(entry(age_max=39, regions=['경기 이천시']), owner)['verdict'], CAN, 'lives in 이천')
+        self.assertEqual(verdict(entry(age_max=39, regions=['부산']), owner)['verdict'], NO, 'neither place')
+        self.assertEqual(verdict(entry(age_max=39, regions=['경기 성남시', '경기']), owner)['verdict'], CHECK,
+                         'home needs checking and the business does not match: checking wins over 불가')
+        parsed = match.parse_profile('- 거주 지역: 경기도 이천시\n', '- 사업장 소재지: 경기도 성남시\n', TODAY)
+        self.assertEqual((parsed['biz_sido'], parsed['biz_city']), ('경기', '성남시'))
+        self.assertEqual(match.parse_profile('', '', TODAY)['biz_sido'], None)
+
     def test_missing_values_need_checking_never_fail(self):
         self.assertEqual(verdict(entry(age_min=19, age_max=34, regions=['전국']), profile())['verdict'], CHECK)
         self.assertEqual(verdict(entry(regions=['부산']), profile())['verdict'], CHECK, 'no home region')

@@ -101,11 +101,28 @@ def income_band(text):
     return '200+'
 
 
+def region_result(regions, sido, city):
+    """('match' | 'check' | 'fail', reason) for one place (province, city or None) against the
+    notice's regions; a city named together with its own province is not known to be city-only."""
+    mine = [region for region in regions if region.split()[0] == sido]
+    cities = [region.split()[1] for region in mine if ' ' in region]
+    if not mine:
+        return 'fail', f'지역 불일치({", ".join(regions)})'
+    if not cities or city in cities:
+        return 'match', f'지역 조건 충족({", ".join(mine)})'
+    if not city:
+        return 'check', f'시·군 조건({", ".join(cities)}, 프로필에 시·군 없음)'
+    if len(cities) < len(mine):  # the province alone too: city-only or province-wide is not known
+        return 'check', f'시·군 조건({", ".join(cities)} 한정인지 도 전체인지)'
+    return 'fail', f'시·군 불일치({", ".join(cities)})'
+
+
 def parse_profile(eligibility, benefits, today):
     found, extra = fields(eligibility), fields(benefits)
     year = re.search(r'(19|20)\d{2}', value(found, '출생 연도'))
     student_text = value(found, '학생 여부')
     sido, city = parse_home(value(found, '거주 지역'))
+    biz_sido, biz_city = parse_home(value(extra, '사업장 소재지')) if value(extra, '사업장 소재지') else (None, None)
     stage_text = value(extra, '창업 상태')
     stage = None
     if stage_text:
@@ -118,7 +135,7 @@ def parse_profile(eligibility, benefits, today):
     interests = [word.strip() for word in re.split(r'[,/·]', value(extra, '관심 분야')) if word.strip()]
     return {
         'birth_year': int(year.group(0)) if year else None,
-        'sido': sido, 'city': city,
+        'sido': sido, 'city': city, 'biz_sido': biz_sido, 'biz_city': biz_city,
         'student': True if '휴학' in student_text or '재학' in student_text else yes_no(student_text),
         'on_leave': '휴학' in student_text,
         'income_band': income_band(value(extra, '중위소득')),
@@ -206,21 +223,16 @@ def evaluate(record, profile, today):
         checks.append(f'지원 지역(공고 본문에 {", ".join(hints)} 언급)' if hints else '지원 지역')
     elif '전국' in regions:
         matched.append('전국 대상')
-    elif not profile.get('sido'):
+    elif not profile.get('sido') and not profile.get('biz_sido'):
         checks.append('지원 지역(프로필에 거주 지역 없음)')
-    else:
-        mine = [region for region in regions if region.split()[0] == profile['sido']]
-        cities = [region.split()[1] for region in mine if ' ' in region]
-        if not mine:
-            fails.append(f'지역 불일치({", ".join(regions)})')
-        elif not cities or profile.get('city') in cities:
-            matched.append(f'지역 조건 충족({", ".join(mine)})')
-        elif not profile.get('city'):
-            checks.append(f'시·군 조건({", ".join(cities)}, 프로필에 시·군 없음)')
-        elif len(cities) < len(mine):  # the province alone too: city-only or province-wide is not known
-            checks.append(f'시·군 조건({", ".join(cities)} 한정인지 도 전체인지)')
-        else:
-            fails.append(f'시·군 불일치({", ".join(cities)})')
+    else:  # where the owner lives or where the business is: either one may be what the notice means
+        places = [(profile.get(f'{kind}sido'), profile.get(f'{kind}city')) for kind in ('', 'biz_')]
+        results = [region_result(regions, sido, city) for sido, city in places if sido]
+        for kind, bucket in (('match', matched), ('check', checks), ('fail', fails)):
+            found = [text for result, text in results if result == kind]
+            if found:
+                bucket.append(found[0])
+                break
 
     low, high = cond.get('age_min'), cond.get('age_max')
     if low is not None or high is not None:
