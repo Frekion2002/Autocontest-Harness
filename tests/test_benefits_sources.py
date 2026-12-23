@@ -186,7 +186,7 @@ class ParserTest(unittest.TestCase):
 
     def test_free_text_regions_are_only_hints(self):
         rows = [{'서비스ID': '1', '서비스명': '협력사 상생 지원', '소관기관명': '산업통상자원부',
-                 '지원대상': '서울 소재 기업 지원, 부산광역시 소재 협력사 포함'},
+                 '소관기관유형': '중앙행정기관', '지원대상': '서울 소재 기업 지원, 부산광역시 소재 협력사 포함'},
                 {'서비스ID': '2', '서비스명': '청년 교통비 지원', '소관기관명': '경기도 성남시',
                  '지원대상': '전국 만 19~34세 청년'}]
         partner, nationwide = gov24.parse_services(rows, 'now')
@@ -198,6 +198,15 @@ class ParserTest(unittest.TestCase):
         result = match.evaluate(partner, {'sido': '경기', 'birth_year': 2000}, NOW.date())
         self.assertNotEqual(result['verdict'], match.NO)
         self.assertIn('지원 지역(공고 본문에 부산 언급)', result['checks'])
+
+    def test_gov24_ministry_without_region_is_nationwide(self):
+        rows = [{'서비스ID': '1', '서비스명': '근로장려금', '소관기관명': '국세청', '소관기관유형': '중앙행정기관',
+                 '지원대상': '근로소득이 있는 가구'},
+                {'서비스ID': '2', '서비스명': '학자금 대출', '소관기관명': '한국장학재단', '소관기관유형': '공공기관',
+                 '지원대상': '대학생'}]
+        ministry, agency = gov24.parse_services(rows, 'now')
+        self.assertEqual(ministry['conditions']['regions'], ['전국'])
+        self.assertEqual(agency['conditions']['regions'], [], 'only a central ministry is taken as nationwide')
 
     def test_gov24_age_sentinels_are_unknown(self):
         rows = [{'서비스ID': '1', 'JA0110': 0, 'JA0111': 0}, {'서비스ID': '2', 'JA0110': '0', 'JA0111': 120},

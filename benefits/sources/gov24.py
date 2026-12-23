@@ -87,6 +87,8 @@ def parse_services(rows, fetched_at):
         else:
             regions = unique(regions_in(title) + regions_in(text_of(row, '소관기관명')))
             hints = [region for region in regions_in(target) if region not in regions]
+            if not regions and not hints and clean(text_of(row, '소관기관유형')) == '중앙행정기관':
+                regions = ['전국']  # a ministry's service that names no region anywhere is nationwide
         eligibility = '\n'.join(part for part in (f'지원대상: {target}' if target else '',
                                                   f'선정기준: {criteria}' if criteria else '') if part)
         out.append(item(
