@@ -307,6 +307,12 @@ class RedactionTest(unittest.TestCase):
         self.assertNotIn(SECRET, common.redact(f'near {SECRET} and {encoded}', (SECRET,)))
         self.assertNotIn(encoded, common.redact(f'near {SECRET} and {encoded}', (SECRET,)))
 
+    def test_redact_encoded_and_json_forms(self):
+        nested = 'next=https%3A%2F%2Fa.example%2Fy%3FserviceKey%3DAbC%252Fd%253D%26page%3D2'
+        self.assertEqual(common.redact(nested), 'next=https%3A%2F%2Fa.example%2Fy%3FserviceKey%3D***%26page%3D2')
+        body = '{"apiKeyNm":"a\\/b+c==","crtfcKey" : "x\\"y","other":"keep"}'
+        self.assertEqual(common.redact(body), '{"apiKeyNm":"***","crtfcKey" : "***","other":"keep"}')
+
     def test_errors_never_carry_the_key(self):
         def fail(_):
             return urllib.error.HTTPError(f'https://{KAPI}?serviceKey={SECRET}', 500, f'bad key {SECRET}', {}, None)

@@ -22,7 +22,12 @@ KEY_NAMES = ('data_go_kr', 'bizinfo', 'youthcenter')
 MAX_BYTES = 20 * 1024 * 1024  # a larger answer is not a list page or an API page
 # Query parameters that carry an API key. Their values never reach logs, errors or files.
 KEY_PARAMS = ('serviceKey', 'crtfcKey', 'apiKeyNm')
-KEY_QUERY = re.compile(r'(\b(?:%s)=)[^&#\s"\'<>]*' % '|'.join(KEY_PARAMS), re.IGNORECASE)
+_NAMES = '|'.join(KEY_PARAMS)
+KEY_FORMS = (
+    re.compile(r'(\b(?:%s)=)[^&#\s"\'<>]*' % _NAMES, re.IGNORECASE),  # serviceKey=...
+    re.compile(r'((?:%s)%%3D)(?:(?!%%26)[^&#\s"\'<>])*' % _NAMES, re.IGNORECASE),  # serviceKey%3D... inside a URL
+    re.compile(r'("(?:%s)"\s*:\s*")(?:[^"\\]|\\.)*' % _NAMES, re.IGNORECASE),  # "apiKeyNm":"..."
+)
 
 
 def data_dir():
@@ -43,9 +48,12 @@ def parse_time_kst(value):
 
 
 def redact(text, secrets=()):
-    """`text` with key query values replaced by `***`, and any known secret value (raw or
-    percent-encoded) removed wherever it appears."""
-    text = KEY_QUERY.sub(r'\1***', str(text))
+    """`text` with key values replaced by `***` (`serviceKey=…`, a URL-encoded `serviceKey%3D…` and a
+    JSON `"apiKeyNm":"…"`), and any known secret value (raw or percent-encoded) removed wherever it
+    appears."""
+    text = str(text)
+    for form in KEY_FORMS:
+        text = form.sub(r'\1***', text)
     for secret in secrets:
         if not secret:
             continue
