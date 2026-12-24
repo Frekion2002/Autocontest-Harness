@@ -74,6 +74,12 @@ class ProfileTest(unittest.TestCase):
         self.assertEqual((person['startup'], person['startup_months']), ('running', 18))
         self.assertEqual(person['interests'], ['창업', 'AI', '청년 주거'])
 
+    def test_plain_word_answers(self):
+        person = match.parse_profile('', '- 구직 상태: 학생\n- 1인가구: 부모님과 거주중\n- 무주택: 무주택\n', TODAY)
+        self.assertEqual((person['jobseeker'], person['single'], person['homeless']), (False, False, True))
+        person = match.parse_profile('', '- 구직 상태: 구직 중\n- 1인가구: 혼자 삶\n- 무주택: 유주택\n', TODAY)
+        self.assertEqual((person['jobseeker'], person['single'], person['homeless']), (True, True, False))
+
     def test_income_bands(self):
         self.assertEqual(match.income_band('0~50%'), '0-50')
         self.assertEqual(match.income_band('중위소득 76~100%'), '76-100')

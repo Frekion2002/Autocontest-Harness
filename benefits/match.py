@@ -60,11 +60,13 @@ def value(found, *prefixes):
     return ''
 
 
-def yes_no(text):
+def yes_no(text, yes=(), no=()):
+    """True, False or None for an answer; `yes`/`no` are words that answer it in plain words
+    (`무주택: 무주택`, `1인가구: 부모님과 거주중`)."""
     text = text.strip()
-    if text.startswith(('아니', '없')):
+    if text.startswith(('아니', '없')) or any(word in text for word in no):
         return False
-    if text.startswith(('예', '네', '있')):
+    if text.startswith(('예', '네', '있')) or any(word in text for word in yes):
         return True
     return None
 
@@ -139,10 +141,10 @@ def parse_profile(eligibility, benefits, today):
         'student': True if '휴학' in student_text or '재학' in student_text else yes_no(student_text),
         'on_leave': '휴학' in student_text,
         'income_band': income_band(value(extra, '중위소득')),
-        'jobseeker': yes_no(value(extra, '구직')),
+        'jobseeker': yes_no(value(extra, '구직'), yes=('구직 중', '구직중', '취업 준비'), no=('학생', '재직', '창업')),
         'startup': stage, 'startup_months': months if months is None or months >= 0 else None,
-        'single': yes_no(value(extra, '1인가구')),
-        'homeless': yes_no(value(extra, '무주택')),
+        'single': yes_no(value(extra, '1인가구'), yes=('혼자',), no=('부모', '가족', '함께', '같이')),
+        'homeless': yes_no(value(extra, '무주택'), yes=('무주택',), no=('유주택', '자가', '보유')),
         'receiving': value(extra, '이미 받는'),
         'interests': interests,
         'benefits_section': bool(benefits.strip()),
