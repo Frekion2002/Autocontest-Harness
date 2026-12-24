@@ -79,6 +79,33 @@ LIST = 'www.bizinfo.go.kr/sii/siia/selectSIIA200View.do'
 KAPI = 'apis.data.go.kr/B552735/kisedKstartupService02/getAnnouncementInformation02'
 
 
+YC = 'www.youthcenter.go.kr/go/ythip/getPlcy'
+YC_SIDO = ('11', '26', '27', '28', '29', '30', '31', '41', '43', '44', '46', '47', '48', '50', '51', '52')
+
+
+def youthcenter_rows():
+    """Made-up 온통청년 rows: two 시군구 codes per province (세종 has one), so listing both is the whole province."""
+    every = ','.join([f'{prefix}{tail}' for prefix in YC_SIDO for tail in ('110', '140')] + ['36110'])
+    base = {'aplyPrdSeCd': '0057001', 'aplyYmd': '20261201 ~ 20261231', 'sprtTrgtAgeLmtYn': 'Y',
+            'sprtTrgtMinAge': '0', 'sprtTrgtMaxAge': '0', 'mrgSttsCd': '0055003', 'earnCndSeCd': '0043001',
+            'plcyMajorCd': '0011009', 'jobCd': '0013010', 'schoolCd': '0049010', 'sbizCd': '0014010'}
+    rows = [
+        {'plcyNm': '전국 청년 지원', 'sprvsnInstCdNm': '한국콘텐츠진흥원', 'zipCd': every},
+        {'plcyNm': '구 청년 지원', 'sprvsnInstCdNm': '국토교통부', 'rgtrInstCdNm': '부산광역시 사하구 경제환경국',
+         'zipCd': '26110'},
+        {'plcyNm': '군 청년 지원', 'sprvsnInstCdNm': '지역경제과', 'rgtrInstCdNm': '청년정책과', 'zipCd': '44110'},
+        {'plcyNm': '대학생 창업', 'sprvsnInstCdNm': '경기도', 'zipCd': '41110,41140', 'sprtTrgtAgeLmtYn': 'N',
+         'sprtTrgtMinAge': '19', 'sprtTrgtMaxAge': '34', 'schoolCd': '0049005,0049006', 'jobCd': '0013006',
+         'aplyYmd': '20261210 ~ 20270115'},
+        {'plcyNm': '마감된 정책', 'aplyPrdSeCd': '0057003', 'aplyYmd': '', 'zipCd': '11110'},
+        {'plcyNm': '조건 많은 정책', 'aplyPrdSeCd': '0057002', 'aplyYmd': '', 'sprtTrgtMinAge': '15',
+         'sprtTrgtMaxAge': '40', 'mrgSttsCd': '0055002', 'earnCndSeCd': '0043003', 'jobCd': '0013003',
+         'schoolCd': '0049005,0049007', 'sbizCd': '0014001', 'zipCd': '11110,11140'},
+        {'plcyNm': '세종 청년 지원', 'sprvsnInstCdNm': '세종특별자치시', 'zipCd': '36110'},
+    ]
+    return [dict(base, plcyNo=f'P{number}', **row) for number, row in enumerate(rows, 1)]
+
+
 def keyless_routes(rss=None, listing=None):
     return {RSS: rss or (fixture('benefits_kstartup.xml'), 'application/rss+xml;charset=UTF-8'),
             LIST: listing or (lambda query: (fixture('benefits_bizinfo_list.html', 'r') if query['cpage'] == ['1']
@@ -217,6 +244,39 @@ class ParserTest(unittest.TestCase):
         found[0].update(title='나이 칸이 0인 서비스', conditions=dict(found[0]['conditions'], regions=['전국']))
         result = match.evaluate(found[0], {'birth_year': 2000}, NOW.date())
         self.assertNotEqual(result['verdict'], match.NO)
+
+
+    def test_youthcenter(self):
+        rows = youthcenter_rows() + [{'plcyNo': 'P8', 'plcyNm': '지난 정책', 'aplyPrdSeCd': '0057001',
+                                        'aplyYmd': '20260301 ~ 20260331', 'zipCd': '11110'}]
+        found = {record['id']: record for record in youthcenter.parse(rows, 'now', NOW.date().isoformat())}
+        self.assertNotIn('youthcenter-P5', found, 'an ended application period is not listed')
+        self.assertNotIn('youthcenter-P8', found, 'nor one whose last day has passed')
+        national, district, part, student, other, sejong = (found[f'youthcenter-P{n}'] for n in (1, 2, 3, 4, 6, 7))
+        self.assertEqual(national['conditions']['regions'], ['전국'])
+        self.assertEqual(district['conditions']['regions'], ['부산 사하구'])
+        self.assertEqual(part['conditions']['regions'], ['충남'])
+        self.assertIn('충남 일부 시·군만', part['condition_codes'])
+        self.assertEqual(sejong['conditions']['regions'], ['세종'], 'one code can be the whole province')
+        self.assertEqual(student['conditions']['regions'], ['경기'])
+        self.assertEqual((student['conditions']['age_min'], student['conditions']['age_max']), (19, 34))
+        self.assertTrue(student['conditions']['student'])
+        self.assertEqual(student['conditions']['startup_stage'], ['예비창업'])
+        self.assertEqual((student['opens_at'], student['deadline']), ('2026-12-10', '2027-01-15'))
+        self.assertEqual(student['url'], youthcenter.VIEW.format('P4'))
+        self.assertEqual((other['conditions']['age_min'], other['conditions']['age_max']), (None, None),
+                         'Y shows as no age limit on the site, whatever the age fields hold')
+        self.assertTrue(model.is_rolling(other['deadline_text']))
+        self.assertEqual(other['condition_codes'], ['미혼', '소득 조건', '미취업자', '대학 재학', '대학 졸업', '중소기업'])
+        self.assertIsNone(other['conditions']['student'], 'a graduate may apply too')
+        home = {'sido': '경기', 'city': '고양시', 'birth_year': 2000, 'student': False}
+        self.assertEqual(match.evaluate(district, home, NOW.date())['verdict'], match.NO)
+        self.assertEqual(match.evaluate(part, home, NOW.date())['verdict'], match.NO)
+        result = match.evaluate(part, dict(home, sido='충남', city='아산시'), NOW.date())
+        self.assertEqual(result['verdict'], match.CHECK)
+        self.assertIn('대상 요건(충남 일부 시·군만)', result['checks'])
+        self.assertEqual(match.evaluate(student, home, NOW.date())['verdict'], match.NO)
+        self.assertNotEqual(match.evaluate(national, home, NOW.date())['verdict'], match.NO)
 
 
 class PeriodTest(unittest.TestCase):
@@ -485,15 +545,28 @@ class CollectTest(unittest.TestCase):
         self.assertEqual((summary[0]['count'], summary[0]['closed']), (2, 0), 'under half the last count: a partial feed')
         self.assertFalse(any(record.get('closed_at') for record in self.items().values()))
 
-    def test_youthcenter_stub_saves_the_first_page(self):
-        body = json.dumps({'echo': f'apiKeyNm={SECRET}', 'result': []})
-        route = {'www.youthcenter.go.kr/go/ythip/getPlcy': (body, 'application/json')}
-        summary, _ = self.run_collect(route, adapters=(youthcenter,), keys={'youthcenter': SECRET})
-        self.assertEqual(summary[0]['status'], 'needs_check')
-        saved = (self.base / 'raw' / 'youthcenter-page1.json').read_text(encoding='utf-8')
-        self.assertNotIn(SECRET, saved)
-        self.assertEqual(common.load_state(self.base)['sources']['youthcenter']['status'], 'needs_check')
+    def test_youthcenter_reads_every_page_and_closes_ended_policies(self):
+        rows = youthcenter_rows()
+        pages_seen = []
 
+        def route(query):
+            page = int(query['pageNum'][0])
+            pages_seen.append(page)
+            chunk = rows[(page - 1) * 3:page * 3]
+            return json.dumps({'resultCode': 200, 'result': {'pagging': {'totCount': len(rows)},
+                                                               'youthPolicyList': chunk}}), 'application/json'
+
+        with mock.patch.object(youthcenter, 'PER_PAGE', 3):
+            summary, _ = self.run_collect({YC: route}, adapters=(youthcenter,), keys={'youthcenter': SECRET})
+            self.assertEqual(pages_seen, [1, 2, 3])
+            self.assertEqual((summary[0]['status'], summary[0]['count']), ('ok', 6), 'the 마감 policy is left out')
+            for name in ('items.json', 'state.json'):
+                self.assertNotIn(SECRET, (self.base / name).read_text(encoding='utf-8'))
+            rows[1]['aplyPrdSeCd'] = '0057003'
+            summary, _ = self.run_collect({YC: route}, adapters=(youthcenter,), keys={'youthcenter': SECRET},
+                                          now=NOW + timedelta(hours=1))
+        self.assertEqual(summary[0]['closed'], 1, 'a policy whose application ended closes')
+        self.assertTrue(self.items()['youthcenter-P2']['closed_at'])
 
 if __name__ == '__main__':
     unittest.main()
