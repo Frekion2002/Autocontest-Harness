@@ -24,9 +24,12 @@ PLACEHOLDER = re.compile(r'^(예/아니오|예\)|없음\s*/\s*예비창업\s*/\s
 YOUTH = ('청년', '대학생', '사회초년생')
 STARTUP = ('창업', '스타트업', '벤처', '사업화', '1인 창조')
 SENIOR = ('시니어', '노인', '어르신', '중장년', '신중년', '경력단절', '은퇴')
+# 정부24 household kinds, which are alternatives to one another
+HOUSEHOLD = {'다문화가족', '북한이탈주민', '한부모가정/조손가정', '1인가구', '다자녀가구', '무주택세대', '신규전입', '확대가족'}
 
 
 # ---- profile
+
 
 def section(text, titles):
     """The body of the first `## ` section whose heading contains one of `titles` (the same rule
@@ -273,7 +276,8 @@ def evaluate(record, profile, today):
     codes = [code for code in record.get('condition_codes') or [] if code not in done]
     if codes:
         hit = ('1인가구' in codes and profile.get('single')) or ('무주택세대' in codes and profile.get('homeless'))
-        judge(True if hit else None, '가구 조건', f'대상 요건({", ".join(codes)})')
+        # Household kinds are alternatives; any other requirement still has to be checked.
+        judge(True if hit and set(codes) <= HOUSEHOLD else None, '가구 조건', f'대상 요건({", ".join(codes)})')
 
     if expired:  # still on a list after its deadline: the period may have been extended
         checks.append('목록에 아직 있음, 마감 연장 확인')

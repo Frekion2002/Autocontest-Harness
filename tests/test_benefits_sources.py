@@ -258,6 +258,15 @@ class ParserTest(unittest.TestCase):
         record['conditions']['age_max'] = 34
         self.assertEqual(match.evaluate(record, {'birth_year': 2000}, NOW.date())['verdict'], match.CAN)
 
+    def test_a_household_match_does_not_cover_other_requirements(self):
+        record = model.item('gov24', '8', 'now', title='보훈가족 심리재활', deadline_text='상시신청',
+                            conditions={'regions': ['전국'], 'age_min': 19, 'age_max': 34},
+                            condition_codes=['국가보훈대상자', '무주택세대'])
+        result = match.evaluate(record, {'birth_year': 2000, 'homeless': True}, NOW.date())
+        self.assertEqual(result['verdict'], match.CHECK)
+        record['condition_codes'] = ['무주택세대', '1인가구']
+        self.assertEqual(match.evaluate(record, {'birth_year': 2000, 'homeless': True}, NOW.date())['verdict'], match.CAN)
+
     def test_gov24_age_sentinels_are_unknown(self):
         rows = [{'서비스ID': '1', 'JA0110': 0, 'JA0111': 0}, {'서비스ID': '2', 'JA0110': '0', 'JA0111': 120},
                 {'서비스ID': '3', 'JA0110': 19, 'JA0111': 99}]
