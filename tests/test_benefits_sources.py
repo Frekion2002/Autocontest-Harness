@@ -310,6 +310,32 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(match.evaluate(student, home, NOW.date())['verdict'], match.NO)
         self.assertNotEqual(match.evaluate(national, home, NOW.date())['verdict'], match.NO)
 
+    def test_youthcenter_keeps_ended_policies_that_open_again(self):
+        def row(number, **known):
+            return dict({'plcyNo': number, 'plcyNm': f'정책 {number}', 'aplyPrdSeCd': '0057001', 'zipCd': '11110',
+                         'aplyYmd': '20261102 ~ 20261201'}, **known)
+
+        rows = [row('A', bizPrdEndYmd='20261231'), row('B', plcyExplnCn='분기별 25만원 지급', bizPrdEndYmd='20260630'),
+                row('C', bizPrdEndYmd='20261130'), row('D', bizPrdEndYmd='20260630'), row('E'),
+                row('F', plcyExplnCn='월세를 매월 20만원 지급'), row('G', bizPrdEtcCn='연중 계속'),
+                row('H', aplyYmd='20250301 ~ 20250331', plcyExplnCn='매년 모집'),
+                row('I', aplyPrdSeCd='0057003', aplyYmd='', bizPrdEndYmd='20271231', lastMdfcnDt='2026-10-16 17:10:36'),
+                row('J', aplyPrdSeCd='0057003', aplyYmd='', bizPrdEndYmd='20271231', lastMdfcnDt='2024-10-16 17:10:36')]
+        found = {record['id'][-1]: record for record in youthcenter.parse(rows, 'now', NOW.date().isoformat())}
+        self.assertEqual(sorted(found), ['A', 'B', 'C', 'G', 'I'])
+        self.assertEqual(found['A']['recurs'], '사업 기간 2026-12-31까지')
+        self.assertEqual(found['B']['recurs'], '공고에 「분기별」')
+        self.assertIn('새 공고 확인', found['C']['recurs'])
+        for record in found.values():
+            result = match.evaluate(record, {}, NOW.date())
+            self.assertTrue(result['next_round'], record['id'])
+            self.assertIn('다음 신청 시기', result['checks'])
+        reopened = youthcenter.parse([row('I', aplyYmd='20270101 ~ 20270131', bizPrdEndYmd='20271231')], 'now',
+                                     NOW.date().isoformat())
+        store = {found['I']['id']: found['I']}
+        model.merge(store, reopened, 'youthcenter', 'later')
+        self.assertFalse(match.evaluate(store['youthcenter-I'], {}, NOW.date())['next_round'], 'open again')
+
 
 class PeriodTest(unittest.TestCase):
     def test_periods(self):
@@ -557,16 +583,32 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(summary[0]['new'], 1)
         self.assertEqual(len(opener.calls), 2, 'a page of known and pruned rows stops the list')
 
-    def test_gov24_cursor_moves_only_when_both_lists_succeed(self):
-        services = dict(json.loads(fixture('benefits_gov24_list.json', 'r')), matchCount=1000)
-        conditions = 'https://api.odcloud.kr/api/gov24/v3/supportConditions'
-        routes = {'api.odcloud.kr/api/gov24/v3/serviceList': (json.dumps(services), 'application/json'),
-                  'api.odcloud.kr/api/gov24/v3/supportConditions': urllib.error.HTTPError(conditions, 503, 'down', {}, None)}
-        with mock.patch.object(gov24, 'PAGES_PER_RUN', 1):
-            summary, _ = self.run_collect(routes, adapters=(gov24,), keys={'data_go_kr': 'k'})
-        self.assertEqual(summary[0]['status'], 'error')
-        cursor = common.load_state(self.base)['sources']['gov24']['cursor']
-        self.assertEqual(cursor.get('next_service_page', 1), 1, 'the services of a failed run are read again')
+    def test_gov24_reads_every_page_and_a_cut_list_is_an_error(self):
+        host = 'api.odcloud.kr/api/gov24/v3/'
+        services = [{'서비스ID': str(n), '서비스명': f'서비스 {n}', '신청기한': '상시신청'} for n in range(5)]
+        flags = [{'서비스ID': str(n), 'JA0110': 19, 'JA0111': 34} for n in range(6)]
+
+        def serve(rows, total=None):
+            def route(query):
+                page, size = int(query['page'][0]), int(query['perPage'][0])
+                return json.dumps({'totalCount': total or len(rows), 'data': rows[(page - 1) * size:page * size]}), \
+                    'application/json'
+            return route
+
+        run = lambda listed, hour, total=None: self.run_collect(  # noqa: E731
+            {host + 'serviceList': serve(listed, total), host + 'supportConditions': serve(flags)}, adapters=(gov24,),
+            keys={'data_go_kr': 'k'}, now=NOW + timedelta(hours=hour))
+        with mock.patch.object(gov24, 'PER_PAGE', 2):
+            summary, opener = run(services, 0)
+            self.assertEqual((summary[0]['status'], len(opener.calls)), ('ok', 6))
+            self.assertEqual(len(self.items()), 5, 'conditions of an unlisted service make no item')
+            self.assertEqual(self.items()['gov24-4']['conditions']['age_max'], 34, 'the last page is read in the same run')
+            summary, _ = run(services[:3], 1, total=5)
+            self.assertEqual((summary[0]['status'], summary[0]['code']), ('error', 'ValueError'))
+            self.assertFalse(any(record.get('closed_at') for record in self.items().values()), 'a cut list closes nothing')
+            summary, _ = run(services[:4], 2)
+        self.assertEqual(summary[0]['closed'], 1)
+        self.assertTrue(self.items()['gov24-4']['closed_at'])
 
     def test_a_much_shorter_feed_closes_nothing(self):
         self.run_collect(keyless_routes(), adapters=(kstartup_rss,))

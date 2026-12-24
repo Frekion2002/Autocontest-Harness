@@ -1,10 +1,11 @@
 """정부24 public services (혜택), data.go.kr open API 15113968 (key `data_go_kr`).
 
-The catalogue is large, and the date format the `cond[수정일시::GTE]` filter expects is not verified,
-so each run reads the next `PAGES_PER_RUN` pages of `serviceList` and of `supportConditions` and
-remembers where it stopped; the whole catalogue is covered over several runs. A condition record
-merges into the service with the same 서비스ID (an item without a title is not matched until the
-service list reaches it).
+Every run reads the whole catalogue: `serviceList` and `supportConditions`, about 11,000 rows each,
+in pages of 1,000 (22 requests). A list that ends before its stated total is a failure, so a cut
+answer never closes services. A condition record merges into the service with the same 서비스ID.
+
+The catalogue holds standing services, and most come back every year: one whose application period
+has passed stays an item with `recurs` set, for the next round.
 
 How the JA flag values are written is not verified either: `Y`/`N` style values are read, any
 other form is left unknown and listed in the source state as `unknown_flag_values`.
@@ -17,10 +18,11 @@ NAME = 'gov24'
 SITE = 'gov24'
 LABEL = '정부24 공공서비스(혜택)'
 KEY = 'data_go_kr'
-COMPLETE = False
+COMPLETE = True
 BASE = 'https://api.odcloud.kr/api/gov24/v3'
-PER_PAGE = 100
-PAGES_PER_RUN = 10
+PER_PAGE = 1000
+MAX_PAGES = 100
+RECURS = '정부24 목록에 남아 있는 제도'
 
 INCOME = {'JA0201': '0-50', 'JA0202': '51-75', 'JA0203': '76-100', 'JA0204': '101-200', 'JA0205': '200+'}
 STAGES = {'JA1101': '예비창업', 'JA1102': '창업(영업중)'}
@@ -111,7 +113,7 @@ def parse_services(rows, fetched_at):
             category=clean(text_of(row, '서비스분야')) or None,
             summary=clean(text_of(row, '지원내용', '서비스목적요약'))[:600] or None,
             url=text_of(row, '상세조회URL') or None, opens_at=opens_at, deadline=deadline,
-            deadline_text=deadline_text or None, raw_eligibility=eligibility or None,
+            deadline_text=deadline_text or None, raw_eligibility=eligibility or None, recurs=RECURS,
             updated_at=iso_day(text_of(row, '수정일시', '등록일시')),
             conditions={'regions': regions, 'region_hints': hints}))
     return out
@@ -137,29 +139,29 @@ def parse_conditions(rows, fetched_at, unknown):
     return out
 
 
-def _pages(ctx, endpoint, cursor_name, parse_rows):
-    """`(items, next page)`; the caller stores the page once every list of the run has been read."""
-    key = service_key(ctx.key)
-    page = int(ctx.cursor.get(cursor_name) or 1)
-    out = []
-    for _ in range(PAGES_PER_RUN):
+def _rows(ctx, endpoint):
+    """Every row of one list, or ValueError when it ends before its stated total."""
+    key, rows = service_key(ctx.key), []
+    for page in range(1, MAX_PAGES + 1):
         payload = ctx.http.get_json(f'{BASE}/{endpoint}', {'serviceKey': key, 'page': page, 'perPage': PER_PAGE,
                                                            'returnType': 'JSON'}, secrets=(ctx.key, key))
-        rows, total = page_of(payload)
-        out.extend(parse_rows(rows))
-        if not rows or total is None or page * PER_PAGE >= total:
-            page = 1
+        found, total = page_of(payload)
+        rows.extend(found)
+        if total is None:
+            raise ValueError('no_total')
+        if len(rows) >= total:
+            return rows
+        if not found:
             break
-        page += 1
-    return out, page
+    raise ValueError('short_list')
 
 
 def fetch(ctx):
     unknown = set()
-    services, service_page = _pages(ctx, 'serviceList', 'next_service_page',
-                                    lambda rows: parse_services(rows, ctx.now_iso))
-    found, condition_page = _pages(ctx, 'supportConditions', 'next_condition_page',
-                                   lambda rows: parse_conditions(rows, ctx.now_iso, unknown))
-    ctx.cursor.update(next_service_page=service_page, next_condition_page=condition_page,
-                      unknown_flag_values=sorted(unknown)[:10])
+    services = parse_services(_rows(ctx, 'serviceList'), ctx.now_iso)
+    listed = {record['id'] for record in services}
+    found = [record for record in parse_conditions(_rows(ctx, 'supportConditions'), ctx.now_iso, unknown)
+             if record['id'] in listed]
+    ctx.cursor.clear()
+    ctx.cursor['unknown_flag_values'] = sorted(unknown)[:10]
     return services + found

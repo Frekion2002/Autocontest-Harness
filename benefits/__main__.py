@@ -4,7 +4,9 @@
   match                 count rule verdicts against the profile (prints counts only)
   report                write data/benefits/REPORT.md
   run                   collect, match, report
-  brief [--limit N]     JSON: top candidates without a judgment, for the main session to read
+  brief [--limit N] [--next]
+                        JSON: top candidates without a judgment, for the main session to read
+                        (--next: programs between two application rounds)
   decide --file F       record the session's judgments [{id, verdict, reason, evidence_url}]
 
 Commands that write take a lock (data/benefits/.lock); a second one exits 75.
@@ -31,10 +33,15 @@ def load_decisions(base):
 def counts(items, decisions, profile, today):
     entries = assess(items, decisions, profile, today)
     out = {verdict: 0 for verdict in (CAN, CHECK, NO)}
+    out.update({'다음 신청': 0, '이미 받음': 0})
     dropped = {}
     for entry in entries:
         if 'dropped' in entry:
             dropped[entry['dropped']] = dropped.get(entry['dropped'], 0) + 1
+        elif entry['rule']['receiving']:
+            out['이미 받음'] += 1
+        elif entry['rule']['next_round'] and entry['verdict'] != NO:
+            out['다음 신청'] += 1
         else:
             out[entry['verdict']] += 1
     return dict(out, dropped=dropped, total=len(entries))
@@ -57,7 +64,9 @@ def main(argv=None, http=None, ach=None, now=None, base=None):
     commands = parser.add_subparsers(dest='command', required=True)
     for name in ('collect', 'match', 'report', 'run'):
         commands.add_parser(name)
-    commands.add_parser('brief').add_argument('--limit', type=int, default=20)
+    briefing = commands.add_parser('brief')
+    briefing.add_argument('--limit', type=int, default=20)
+    briefing.add_argument('--next', action='store_true')
     commands.add_parser('decide').add_argument('--file', required=True)
     args = parser.parse_args(argv)
 
@@ -82,8 +91,8 @@ def main(argv=None, http=None, ach=None, now=None, base=None):
         if args.command in ('report', 'run'):
             print(json.dumps({'report': str(write_report(base, profile, now))}, ensure_ascii=False))
         if args.command == 'brief':
-            print(json.dumps(brief(items, decisions, profile, now.date(), max(args.limit, 0)), ensure_ascii=False,
-                             indent=2))
+            print(json.dumps(brief(items, decisions, profile, now.date(), max(args.limit, 0), args.next),
+                             ensure_ascii=False, indent=2))
         if args.command == 'decide':
             try:
                 entries = json.loads(Path(args.file).read_text(encoding='utf-8'))

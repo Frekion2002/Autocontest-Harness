@@ -28,7 +28,7 @@ NOW = datetime(2026, 12, 23, 9, 0, tzinfo=timezone(timedelta(hours=9)))
 def profile(**known):
     base = {'birth_year': None, 'sido': None, 'city': None, 'student': None, 'on_leave': False, 'income_band': None,
             'jobseeker': None, 'startup': None, 'startup_months': None, 'single': None, 'homeless': None,
-            'receiving': '', 'interests': [], 'benefits_section': True}
+            'receiving': [], 'interests': [], 'benefits_section': True}
     base.update(known)
     return base
 
@@ -260,7 +260,7 @@ class ReportTest(unittest.TestCase):
             self.assertNotIn(value, header)
         self.assertIn('K-Startup 모집중 공고(RSS) 12-23 08:00', header)
         self.assertIn('K-Startup 공고(API) 키 없음', header)
-        soon, new, check, problems = text.split('\n## ')[1:5]
+        soon, new, check, _, _, problems = text.split('\n## ')[1:7]
         self.assertIn('시험 공고 soon', soon)
         self.assertIn('3일 남음', soon)
         self.assertIn('시험 공고 can', new)
@@ -289,6 +289,54 @@ class ReportTest(unittest.TestCase):
         state['shown'][record['id']] = '2026-12-23T10:00:00+09:00'
         again, _ = report.build(items, state, decisions, person, NOW)
         self.assertNotIn('시험 공고 check', again, 'shown again after the judgment: not news any more')
+
+
+class NextRoundTest(unittest.TestCase):
+    PERSON = profile(birth_year=1999, sido='경기', city='고양시')
+
+    def record(self, native='next', deadline='2026-12-01', **fields):
+        return dict(entry(native, deadline=deadline, age_max=39, regions=['경기']), recurs='사업 기간 2026-12-31까지', **fields)
+
+    def test_an_ended_round_waits_for_the_next(self):
+        result = verdict(self.record(), self.PERSON)
+        self.assertEqual((result['verdict'], result['checks'], result['next_round']), (CHECK, ['다음 신청 시기'], True))
+        self.assertEqual(verdict(self.record(deadline='2026-12-23'), self.PERSON)['verdict'], CAN, 'still open today')
+        self.assertEqual(verdict(self.record(deadline='2025-01-31', on_list=True), self.PERSON), {'dropped': 'expired'},
+                         'no round for over a year')
+        self.assertTrue(verdict(self.record(deadline=None, apply_closed=True), self.PERSON)['next_round'])
+
+    def test_sections(self):
+        items = {record['id']: record for record in (self.record(), dict(self.record('mine'), title='경기도 청년기본소득'))}
+        person = dict(self.PERSON, receiving=match.receiving_names('경기도청년기본소득(2026)'))
+        state = {'sources': {}, 'shown': {}}
+        text, ids = report.build(items, state, {}, person, NOW)
+        parts = text.split('\n## ')
+        self.assertIn('다음 신청 1 · 이미 받음 1', parts[0])
+        self.assertIn('시험 공고 next', parts[4])
+        self.assertIn('지난 신청 2026-12-01', parts[4])
+        self.assertNotIn('청년기본소득', parts[4])
+        self.assertIn('경기도 청년기본소득', parts[5])
+        self.assertEqual(ids, ['test-next'])
+        state['shown'] = {'test-next': '2026-12-23T08:00:00+09:00'}
+        again = report.build(items, state, {}, person, NOW)[0].split('\n## ')
+        self.assertNotIn('시험 공고 next', again[4])
+        self.assertIn('경기도 청년기본소득', again[5], 'what the owner gets stays listed')
+        decisions = {}
+        match.decide([{'id': 'test-next', 'verdict': CAN, 'reason': '원문 확인', 'evidence_url': 'https://example.org/n'}],
+                     items, decisions, person, '2026-12-23T07:00:00+09:00')
+        kept = report.build(items, state, decisions, person, NOW)[0].split('\n## ')
+        self.assertIn('시험 공고 next', kept[4], 'a judged one stays until its round opens')
+        self.assertNotIn('시험 공고 next', kept[2])
+        self.assertEqual(match.brief(items, {}, person, TODAY, 5)['candidates'], [])
+        self.assertEqual([one['id'] for one in match.brief(items, {}, person, TODAY, 5, True)['candidates']], ['test-next'])
+
+    def test_receiving(self):
+        self.assertEqual(match.receiving_names('없음'), [])
+        self.assertEqual(match.receiving_names('경기도 청년기본소득(2026, 분기), 청년 월세 지원'), ['경기도청년기본소득', '청년월세지원'])
+        record = dict(entry(age_max=39, regions=['경기']), raw_eligibility='참여 제한: 유사 사업 중복 수혜 불가')
+        self.assertEqual(verdict(record, self.PERSON)['verdict'], CAN)
+        result = verdict(record, dict(self.PERSON, receiving=['경기도청년기본소득']))
+        self.assertEqual((result['verdict'], result['receiving']), (CHECK, False))
 
 
 class CliTest(unittest.TestCase):

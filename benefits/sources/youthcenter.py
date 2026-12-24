@@ -3,7 +3,8 @@
 Request and output fields follow the official spec (youthcenter.go.kr OPEN API 「청년정책 API」) and
 the codes its 코드정의서 (`API코드정보.xlsx`) defines. Every page is read, so the listing is complete:
 a policy whose application ended (신청기간구분 `마감`, or a 특정기간 whose last day has passed — most
-local bodies leave those on the list) is left out and therefore closes.
+local bodies leave those on the list) is kept only when another round is expected (`recurrence`);
+otherwise it is left out and therefore closes.
 
 Two readings checked against the site's own policy pages, not the spec:
 - `sprtTrgtAgeLmtYn = Y` shows as 「연령 제한없음」 even when ages are filled in; `N` shows the ages.
@@ -13,8 +14,9 @@ Two readings checked against the site's own policy pages, not the spec:
 """
 import re
 from collections import defaultdict
+from datetime import date
 
-from ..model import SIDO, clean, item, unique
+from ..model import SIDO, clean, item, recent, unique
 from .base import text_of
 
 NAME = 'youthcenter'
@@ -52,6 +54,13 @@ FULL_NAMES = sorted(((name, short) for short, names in SIDO.items() for name in 
 LOCAL = re.compile(r'\s*([가-힣]{1,4}[시군구])(?![가-힣])')
 
 
+# Words that say a program repeats. The second set counts only in the 사업기간 note, where it describes
+# the program; in a description `매월` is usually how often money is paid.
+REPEATS = re.compile(r'매년|해마다|연례|매\s*분기|분기별|분기마다|반기별|연\s*[2-9]\s*회')
+REPEATS_NOTE = re.compile(r'연중|상시|계속|매월|매달')
+RENEWAL_DAYS = 90  # a yearly program's new notice may come this long after its 사업기간 ended
+
+
 def codes(row, name):
     return [code for code in re.split(r'\s*,\s*', text_of(row, name)) if code]
 
@@ -64,6 +73,26 @@ def period(text):
     """`(opens_at, deadline)` from `aplyYmd` such as `20261210 ~ 20261229`."""
     found = re.findall(r'(?<!\d)(20\d{6})(?!\d)', text or '')
     return (_ymd(found[0]), _ymd(found[-1])) if len(found) >= 2 else (None, None)
+
+
+def recurrence(row, deadline, today):
+    """Why another application round is expected after this one ended, or None: the text says the
+    program repeats, or its 사업기간 is still running or ended only just now (`today` is a date)."""
+    if not recent(deadline or text_of(row, 'lastMdfcnDt')[:10], today):
+        return None
+    note = clean(text_of(row, 'bizPrdEtcCn'))
+    text = ' '.join([note] + [clean(text_of(row, name)) for name in ('plcyNm', 'plcyExplnCn', 'plcySprtCn',
+                                                                     'plcyAplyMthdCn', 'etcMttrCn')])
+    word = REPEATS.search(text) or REPEATS_NOTE.search(note)
+    if word:
+        return f'공고에 「{word.group(0)}」'
+    end = text_of(row, 'bizPrdEndYmd')
+    end = _ymd(end) if re.fullmatch(r'20\d{6}', end) else None
+    if end and end >= today.isoformat():
+        return f'사업 기간 {end}까지'
+    if recent(end, today, RENEWAL_DAYS):
+        return f'사업 기간이 {end}에 끝남, 새 공고 확인'
+    return None
 
 
 def age(value):
@@ -168,10 +197,12 @@ def parse(rows, fetched_at, today):
     for row in rows:
         number, title = text_of(row, 'plcyNo'), clean(text_of(row, 'plcyNm'))
         kind = text_of(row, 'aplyPrdSeCd')
-        if not number or not title or kind == CLOSED:
+        if not number or not title:
             continue
         opens_at, deadline = period(text_of(row, 'aplyYmd'))
-        if deadline and deadline < today:
+        ended = kind == CLOSED or bool(deadline and deadline < today)
+        recurs = recurrence(row, deadline, date.fromisoformat(today))
+        if ended and not recurs:
             continue
         found, partial = regions(row, full)
         extra, known = labels(row)
@@ -189,7 +220,7 @@ def parse(rows, fetched_at, today):
             deadline_text='상시' if kind == ROLLING else text_of(row, 'aplyYmd') or None,
             raw_eligibility=eligibility(row),
             updated_at=text_of(row, 'lastMdfcnDt')[:10] or None,
-            condition_codes=extra or None,
+            condition_codes=extra or None, recurs=recurs, apply_closed=kind == CLOSED,
             conditions=dict(known, regions=found,
                             age_min=age(row.get('sprtTrgtMinAge')) if limited else None,
                             age_max=age(row.get('sprtTrgtMaxAge')) if limited else None)))

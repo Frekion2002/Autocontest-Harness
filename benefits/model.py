@@ -7,14 +7,16 @@ import hashlib
 import html
 import json
 import re
-from datetime import date
+from datetime import date, timedelta
 
 FIELDS = ('id', 'source', 'title', 'org', 'category', 'summary', 'url', 'apply_url', 'opens_at',
           'deadline', 'deadline_text', 'conditions', 'raw_eligibility', 'updated_at', 'fetched_at')
 # Bookkeeping kept next to the fields: which adapters list the item, when one last saw it, when a
 # full listing stopped showing it, eligibility codes a source gives beyond `conditions`, and whether
-# the latest successful fetch of an adapter that lists it still showed it.
-EXTRA = ('listed_by', 'seen_at', 'closed_at', 'condition_codes', 'on_list')
+# the latest successful fetch of an adapter that lists it still showed it. `recurs` says why a new
+# application round is expected; `apply_closed` is a source's own "applications closed" mark.
+EXTRA = ('listed_by', 'seen_at', 'closed_at', 'condition_codes', 'on_list', 'recurs', 'apply_closed')
+ROUND_DAYS = 400  # a program whose last round ended longer ago than this is not expected to open again
 
 
 def conditions(**known):
@@ -108,6 +110,11 @@ def iso_day(text):
     """The first full date in `text` as an ISO date, or None."""
     found = dates_in(clean(text))
     return found[0][0].isoformat() if found else None
+
+
+def recent(day, today, days=ROUND_DAYS):
+    """True when the ISO date `day` is no more than `days` before `today` (a date), or later."""
+    return bool(day) and day >= (today - timedelta(days=days)).isoformat()
 
 
 def is_rolling(text):

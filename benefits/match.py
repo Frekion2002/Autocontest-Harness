@@ -3,7 +3,9 @@
 Rule verdicts are 지원 가능 / 확인 필요 / 불가. 불가 needs a known condition on both sides that
 fails; anything missing on either side is 확인 필요. 지원 가능 needs the region and at least one
 condition about the applicant (age, student, jobseeker, income, startup stage, household) to pass
-with nothing left to confirm. Items past their deadline, or closed, are dropped.
+with nothing left to confirm. Items past their deadline, or closed, are dropped, unless the source
+gives a reason to expect another round (`recurs`): those are marked `next_round` and never 지원 가능
+by rule. An item whose title names something in `이미 받는 지원` is marked `receiving`.
 
 The profile comes from `ach profile eligibility` (birth year, region, student status) and from the
 `## 지원금 조건` section of `data/profile.md`; nothing else in that file is read. Profile values are
@@ -14,7 +16,7 @@ import json
 import re
 
 from .common import Ach, AchError, root
-from .model import FULL, NOT_SIGUNGU, SIDO, clean, is_rolling, item_hash
+from .model import FULL, NOT_SIGUNGU, SIDO, clean, is_rolling, item_hash, recent
 
 CAN, CHECK, NO = '지원 가능', '확인 필요', '불가'
 VERDICTS = (CAN, CHECK, NO)
@@ -28,6 +30,8 @@ SENIOR = ('시니어', '노인', '어르신', '중장년', '신중년', '경력�
 BANDS = (1, 2, 3, 5, 7, 10)
 # 정부24 household kinds, which are alternatives to one another
 HOUSEHOLD = {'다문화가족', '북한이탈주민', '한부모가정/조손가정', '1인가구', '다자녀가구', '무주택세대', '신규전입', '확대가족'}
+# A notice that bars people who already get other support
+NO_OVERLAP = re.compile(r'중복\s*(?:수혜|수급|지원|지급|참여|신청)[^.\n]{0,15}(?:불가|제한|제외|금지|않)')
 
 
 # ---- profile
@@ -73,6 +77,17 @@ def yes_no(text, yes=(), no=()):
     if text.startswith(('예', '네', '있')) or any(word in text for word in yes):
         return True
     return None
+
+
+def squash(text):
+    return re.sub(r'[^0-9a-z가-힣]', '', clean(text).lower())
+
+
+def receiving_names(text):
+    """Names in `이미 받는 지원` (`경기도 청년기본소득(2026), …`) without notes in parentheses;
+    `없음` and names under four letters, which would match too much, give none."""
+    names = [squash(name) for name in re.split(r'[,/;·]', re.sub(r'\([^)]*\)', '', text))]
+    return [name for name in names if len(name) >= 4 and not name.startswith(('없음', '아니오'))]
 
 
 def parse_home(text):
@@ -149,7 +164,7 @@ def parse_profile(eligibility, benefits, today):
         'startup': stage, 'startup_months': months if months is None or months >= 0 else None,
         'single': yes_no(value(extra, '1인가구'), yes=('혼자',), no=('부모', '가족', '함께', '같이')),
         'homeless': yes_no(value(extra, '무주택'), yes=('무주택',), no=('유주택', '자가', '보유')),
-        'receiving': value(extra, '이미 받는'),
+        'receiving': receiving_names(value(extra, '이미 받는')),
         'interests': interests,
         'benefits_section': bool(benefits.strip()),
     }
@@ -206,11 +221,15 @@ def stage_fits(stages, status, months):
 
 
 def evaluate(record, profile, today):
-    """`{'dropped': reason}` or `{'verdict', 'matched', 'checks', 'fails'}` for one item."""
+    """`{'dropped': reason}` or `{'verdict', 'matched', 'checks', 'fails', 'next_round', 'receiving'}`
+    for one item."""
     if record.get('closed_at'):
         return {'dropped': 'closed'}
     expired = bool(record.get('deadline')) and record['deadline'] < today.isoformat()
-    if expired and not record.get('on_list'):
+    next_round = bool(record.get('recurs')) and (expired or bool(record.get('apply_closed')))
+    if next_round and record.get('deadline') and not recent(record['deadline'], today):
+        return {'dropped': 'expired'}  # on a list for years after its last round
+    if expired and not next_round and not record.get('on_list'):
         return {'dropped': 'expired'}
     if not record.get('title'):
         return {'dropped': 'incomplete'}
@@ -290,7 +309,12 @@ def evaluate(record, profile, today):
         # Household kinds are alternatives; any other requirement still has to be checked.
         judge(True if hit and set(codes) <= HOUSEHOLD else None, '가구 조건', f'대상 요건({", ".join(codes)})')
 
-    if expired:  # still on a list after its deadline: the period may have been extended
+    if profile.get('receiving') and NO_OVERLAP.search(
+            ' '.join(filter(None, (record.get('raw_eligibility'), record.get('summary'))))):
+        checks.append('중복 수혜 제한(이미 받는 지원과 겹치는지)')
+    if next_round:
+        checks.append('다음 신청 시기')
+    elif expired:  # still on a list after its deadline: the period may have been extended
         checks.append('목록에 아직 있음, 마감 연장 확인')
     elif not record.get('deadline') and not is_rolling(record.get('deadline_text')):
         checks.append('마감일' + ('' if record.get('deadline_text') else '(목록에 없음)'))
@@ -299,7 +323,9 @@ def evaluate(record, profile, today):
     elif not who and not fails and not checks:
         checks.append('지원 대상(목록 조건이 성인 나이·전체 업력처럼 넓어 대상인지 모름, 공고문 확인)')
     verdict = NO if fails else CHECK if checks or not who else CAN
-    return {'verdict': verdict, 'matched': matched, 'checks': checks, 'fails': fails}
+    title = squash(record['title'])
+    return {'verdict': verdict, 'matched': matched, 'checks': checks, 'fails': fails, 'next_round': next_round,
+            'receiving': any(name in title for name in profile.get('receiving') or [])}
 
 
 def relevance(record, profile, today, result=None):
@@ -351,13 +377,15 @@ def rank(entry):
     return order[entry['verdict']], -entry['score'], entry['item'].get('deadline') or '9999-12-31', entry['item']['id']
 
 
-def brief(items, decisions, profile, today, limit):
-    """Top non-불가 candidates without a current judgment, for the main session to read."""
+def brief(items, decisions, profile, today, limit, next_round=False):
+    """Top non-불가 candidates without a current judgment, for the main session to read: those open
+    now, or with `next_round` those between two rounds. What the owner already gets is left out."""
     pending = [entry for entry in assess(items, decisions, profile, today)
-               if 'dropped' not in entry and entry['verdict'] != NO and not entry['decision']]
+               if 'dropped' not in entry and entry['verdict'] != NO and not entry['decision']
+               and entry['rule']['next_round'] == next_round and not entry['rule']['receiving']]
     pending.sort(key=rank)
     keys = ('id', 'title', 'org', 'category', 'summary', 'url', 'apply_url', 'deadline', 'deadline_text',
-            'raw_eligibility', 'conditions', 'condition_codes')
+            'raw_eligibility', 'conditions', 'condition_codes', 'recurs')
     return {
         'decide': 'python3 -B -m benefits decide --file <json>: [{"id", "verdict": "지원 가능|확인 필요|불가", '
                   '"reason", "evidence_url"}], 지원 가능에는 evidence_url(공고 원문 링크)이 꼭 있어야 한다',
