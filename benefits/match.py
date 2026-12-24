@@ -244,8 +244,12 @@ def evaluate(record, profile, today):
         else:
             fits = [(low is None or age >= low) and (high is None or age <= high)
                     for age in (today.year - profile['birth_year'] - 1, today.year - profile['birth_year'])]
-            judge(True if all(fits) else False if not any(fits) else None, f'연령 {label}',
-                  f'연령 {label} 경계(생일에 따라 다름)')
+            if all(fits) and high is None and (low or 0) <= 19:  # "adults": says nothing about who it is for
+                matched.append(f'연령 {label} 충족')
+                stated += 1
+            else:
+                judge(True if all(fits) else False if not any(fits) else None, f'연령 {label}',
+                      f'연령 {label} 경계(생일에 따라 다름)')
 
     if cond.get('student'):
         student = profile.get('student')
@@ -277,6 +281,8 @@ def evaluate(record, profile, today):
         checks.append('마감일' + ('' if record.get('deadline_text') else '(목록에 없음)'))
     if not stated:
         checks.append('신청 자격(목록에 자격 조건 없음, 공고문 확인)')
+    elif not who and not fails and not checks:
+        checks.append('지원 대상(목록 조건은 성인 나이뿐, 공고문 확인)')
     verdict = NO if fails else CHECK if checks or not who else CAN
     return {'verdict': verdict, 'matched': matched, 'checks': checks, 'fails': fails}
 

@@ -128,7 +128,9 @@ def parse_conditions(rows, fetched_at, unknown):
         labels = restricting(flags)
         out.append(item(SITE, native, fetched_at, condition_codes=labels or None, conditions={
             'age_min': age(row.get('JA0110')), 'age_max': age(row.get('JA0111')),
-            'income_bands': [band for code, band in INCOME.items() if flags.get(code)],
+            # every band set is no income limit, which stays unknown
+            'income_bands': [] if all(flags.get(code) for code in INCOME) else
+                            [band for code, band in INCOME.items() if flags.get(code)],
             'student': True if occupations == ['JA0320'] else None,
             'jobseeker': True if occupations == ['JA0327'] else None,
             'startup_stage': [stage for code, stage in STAGES.items() if flags.get(code)]}))

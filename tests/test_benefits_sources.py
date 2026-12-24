@@ -246,6 +246,17 @@ class ParserTest(unittest.TestCase):
         result = match.evaluate(dict(farmer, title='농업인 지원', conditions=dict(farmer['conditions'], regions=['전국'])),
                                 {'birth_year': 2000, 'homeless': True}, NOW.date())
         self.assertEqual(result['verdict'], match.CHECK, 'being 무주택 does not satisfy a 농업인 service')
+        bands = gov24.parse_conditions([dict({code: 'Y' for code in gov24.INCOME}, 서비스ID='3')], 'now', set())[0]
+        self.assertEqual(bands['conditions']['income_bands'], [], 'every band set is no income limit')
+
+    def test_an_adult_age_bound_alone_is_not_who_it_is_for(self):
+        record = model.item('gov24', '9', 'now', title='전역예정장병 취업활동지원',
+                            conditions={'regions': ['전국'], 'age_min': 18}, deadline_text='상시신청')
+        result = match.evaluate(record, {'birth_year': 2000}, NOW.date())
+        self.assertEqual(result['verdict'], match.CHECK)
+        self.assertIn('지원 대상(목록 조건은 성인 나이뿐, 공고문 확인)', result['checks'])
+        record['conditions']['age_max'] = 34
+        self.assertEqual(match.evaluate(record, {'birth_year': 2000}, NOW.date())['verdict'], match.CAN)
 
     def test_gov24_age_sentinels_are_unknown(self):
         rows = [{'서비스ID': '1', 'JA0110': 0, 'JA0111': 0}, {'서비스ID': '2', 'JA0110': '0', 'JA0111': 120},
