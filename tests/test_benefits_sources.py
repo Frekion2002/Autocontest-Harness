@@ -254,7 +254,7 @@ class ParserTest(unittest.TestCase):
                             conditions={'regions': ['전국'], 'age_min': 18}, deadline_text='상시신청')
         result = match.evaluate(record, {'birth_year': 2000}, NOW.date())
         self.assertEqual(result['verdict'], match.CHECK)
-        self.assertIn('지원 대상(목록 조건은 성인 나이뿐, 공고문 확인)', result['checks'])
+        self.assertIn('지원 대상(목록 조건이 성인 나이·전체 업력처럼 넓어 대상인지 모름, 공고문 확인)', result['checks'])
         record['conditions']['age_max'] = 34
         self.assertEqual(match.evaluate(record, {'birth_year': 2000}, NOW.date())['verdict'], match.CAN)
 

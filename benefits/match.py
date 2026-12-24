@@ -24,6 +24,8 @@ PLACEHOLDER = re.compile(r'^(예/아니오|예\)|없음\s*/\s*예비창업\s*/\s
 YOUTH = ('청년', '대학생', '사회초년생')
 STARTUP = ('창업', '스타트업', '벤처', '사업화', '1인 창조')
 SENIOR = ('시니어', '노인', '어르신', '중장년', '신중년', '경력단절', '은퇴')
+# K-Startup 업력 bands: `2년미만` is one checkbox, 1 to 2 years, not "under 2 years"
+BANDS = (1, 2, 3, 5, 7, 10)
 # 정부24 household kinds, which are alternatives to one another
 HOUSEHOLD = {'다문화가족', '북한이탈주민', '한부모가정/조손가정', '1인가구', '다자녀가구', '무주택세대', '신규전입', '확대가족'}
 
@@ -194,6 +196,11 @@ def stage_fits(stages, status, months):
         return False
     if months is None:
         return None
+    if all(kind == '미만' for _, kind in limits):  # bands: only the profile's own band fits for sure
+        own = next((years for years in BANDS if months < years * 12), None)
+        if own in [years for years, _ in limits]:
+            return True
+        return None if any(months < years * 12 for years, _ in limits) else False
     return any(months < years * 12 if kind == '미만' else months >= years * 12 if kind == '이상'
                else months <= years * 12 for years, kind in limits)
 
@@ -268,8 +275,13 @@ def evaluate(record, profile, today):
               f'중위소득 {", ".join(bands)}%(프로필에 없음)')
     stages = cond.get('startup_stage') or []
     if stages:
-        judge(stage_fits(stages, profile.get('startup'), profile.get('startup_months')),
-              f'창업 단계({", ".join(stages)})', f'창업 단계 {", ".join(stages)}(프로필 창업 상태·등록 연월 확인)')
+        fits = stage_fits(stages, profile.get('startup'), profile.get('startup_months'))
+        if fits is True and {'1년미만', '10년미만'} <= set(stages):  # every band: no 업력 limit at all
+            matched.append(f'창업 단계({", ".join(stages)}) 충족')
+            stated += 1
+        else:
+            judge(fits, f'창업 단계({", ".join(stages)})',
+                  f'창업 단계 {", ".join(stages)}(프로필 창업 상태·등록 연월 확인)')
 
     done = ({'대학생/대학원생'} if cond.get('student') else set()) | ({'구직자/실업자'} if cond.get('jobseeker') else set())
     codes = [code for code in record.get('condition_codes') or [] if code not in done]
@@ -285,7 +297,7 @@ def evaluate(record, profile, today):
     if not stated:
         checks.append('신청 자격(목록에 자격 조건 없음, 공고문 확인)')
     elif not who and not fails and not checks:
-        checks.append('지원 대상(목록 조건은 성인 나이뿐, 공고문 확인)')
+        checks.append('지원 대상(목록 조건이 성인 나이·전체 업력처럼 넓어 대상인지 모름, 공고문 확인)')
     verdict = NO if fails else CHECK if checks or not who else CAN
     return {'verdict': verdict, 'matched': matched, 'checks': checks, 'fails': fails}
 
