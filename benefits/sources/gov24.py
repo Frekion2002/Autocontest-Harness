@@ -38,6 +38,21 @@ LABELS = {
     'JA1103': '생계곤란/폐업예정자', 'JA2101': '중소기업', 'JA2102': '사회복지시설', 'JA2103': '기관/단체',
 }
 YES, NO = {'Y', 'YES', 'TRUE', '1', 'O'}, {'N', 'NO', 'FALSE', '0', 'X', ''}
+# Flag groups whose flags are alternatives (gender, kinds of person, kinds of household): a service
+# open to everyone sets every flag of a group, and such a group restricts nothing.
+GROUPS = ('JA01', 'JA03', 'JA04')
+
+
+def restricting(flags):
+    """Labels of the set flags, without the groups whose every flag is set."""
+    out = []
+    for code, label in sorted(LABELS.items()):
+        if not flags.get(code):
+            continue
+        if code[:4] in GROUPS and all(flags.get(other) for other in LABELS if other[:4] == code[:4]):
+            continue
+        out.append(label)
+    return out
 
 
 def flag(value, unknown):
@@ -110,7 +125,7 @@ def parse_conditions(rows, fetched_at, unknown):
             continue
         flags = {code: flag(row.get(code), unknown) for code in set(LABELS) | set(INCOME) | set(STAGES)}
         occupations = [code for code in OCCUPATION if flags.get(code)]
-        labels = [label for code, label in sorted(LABELS.items()) if flags.get(code)]
+        labels = restricting(flags)
         out.append(item(SITE, native, fetched_at, condition_codes=labels or None, conditions={
             'age_min': age(row.get('JA0110')), 'age_max': age(row.get('JA0111')),
             'income_bands': [band for code, band in INCOME.items() if flags.get(code)],

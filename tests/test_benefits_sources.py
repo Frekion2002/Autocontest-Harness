@@ -235,6 +235,18 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(ministry['conditions']['regions'], ['전국'])
         self.assertEqual(agency['conditions']['regions'], [], 'only a central ministry is taken as nationwide')
 
+    def test_gov24_a_group_with_every_flag_set_restricts_nothing(self):
+        household = {code: 'Y' for code in gov24.LABELS if code.startswith('JA04')}
+        rows = [dict(household, 서비스ID='1', JA0101='Y', JA0102='Y', JA0313='Y'),
+                dict(household, 서비스ID='2', JA0412='N')]
+        farmer, some = gov24.parse_conditions(rows, 'now', set())
+        self.assertEqual(farmer['condition_codes'], ['농업인'])
+        self.assertNotIn('무주택세대', some['condition_codes'])
+        self.assertIn('1인가구', some['condition_codes'], 'a group missing one flag still restricts')
+        result = match.evaluate(dict(farmer, title='농업인 지원', conditions=dict(farmer['conditions'], regions=['전국'])),
+                                {'birth_year': 2000, 'homeless': True}, NOW.date())
+        self.assertEqual(result['verdict'], match.CHECK, 'being 무주택 does not satisfy a 농업인 service')
+
     def test_gov24_age_sentinels_are_unknown(self):
         rows = [{'서비스ID': '1', 'JA0110': 0, 'JA0111': 0}, {'서비스ID': '2', 'JA0110': '0', 'JA0111': 120},
                 {'서비스ID': '3', 'JA0110': 19, 'JA0111': 99}]
