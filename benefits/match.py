@@ -30,7 +30,6 @@ HOUSEHOLD = {'다문화가족', '북한이탈주민', '한부모가정/조손가
 
 # ---- profile
 
-
 def section(text, titles):
     """The body of the first `## ` section whose heading contains one of `titles` (the same rule
     as `ach profile`), or ''."""
