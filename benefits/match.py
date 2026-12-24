@@ -253,7 +253,7 @@ def evaluate(record, profile, today):
         else:
             fits = [(low is None or age >= low) and (high is None or age <= high)
                     for age in (today.year - profile['birth_year'] - 1, today.year - profile['birth_year'])]
-            if all(fits) and high is None and (low or 0) <= 19:  # "adults": says nothing about who it is for
+            if all(fits) and high is None and (low or 0) <= 20:  # adults (K-Startup: 만 20세 이상): not who it is for
                 matched.append(f'연령 {label} 충족')
                 stated += 1
             else:
